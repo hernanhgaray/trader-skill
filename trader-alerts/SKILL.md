@@ -68,6 +68,7 @@ python3 "${CLAUDE_SKILL_DIR}/alerts.py" reset aapl-above-350
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/signals.py" --symbols ALV.DE,AAPL,GC=F     # or --symbols-file, --json, --top 10
+python3 "${CLAUDE_SKILL_DIR}/report.py" signals.json --html report.html   # mini charts, --lang en or es
 ```
 
 Read only. It scans Yahoo symbols for one swing rule (a short dip in an

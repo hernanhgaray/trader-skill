@@ -3,6 +3,7 @@ import unittest
 from _load import load
 
 sig = load("trader-alerts", "signals")
+rep = load("trader-alerts", "report")
 
 
 def day(prices, start=0):
@@ -86,6 +87,32 @@ class Euro(unittest.TestCase):
         self.assertAlmostEqual(r["GBp"], 85.0)
         self.assertEqual(r["EUR"], 1.0)
         self.assertNotIn("KRW", r)
+
+
+class Report(unittest.TestCase):
+    def test_tradingview_names(self):
+        for args, want in ((("ALV.DE",), "XETR:ALV"), (("0700.HK",), "HKEX:700"), (("BP.L",), "LSE:BP."),
+                           (("BT-A.L",), "LSE:BT.A"), (("AAPL", "NMS"), "NASDAQ:AAPL"), (("BRK-B", "NYQ"), "NYSE:BRK.B"),
+                           (("NOVO-B.CO",), "OMXCOP:NOVO_B"), (("GC=F",), "TVC:GOLD"), (("XYZ", "???"), "XYZ")):
+            self.assertTrue(sig.tradingview(*args).endswith("=" + want.replace(":", "%3A")), args)
+
+    def row(self, **more):
+        return dict({"symbol": "A", "name": "<b>A & Co</b>", "currency": "USD", "win_pct": 60.0, "expected_pct": 0.3,
+                     "tradable": True, "tradingview": "https://x/?a=1&b=2", "entry": 100.0, "target": 105.0,
+                     "stop": 92.0, "closes": [["2026-01-0%d" % i, 95.0 + i] for i in range(1, 7)]}, **more)
+
+    def test_table_and_page(self):
+        r = {"swing": [self.row()], "intraday": [self.row(tradable=False)], "as_of_utc": "2026-01-07 10:00"}
+        md, page = rep.markdown(r, "es"), rep.page(r, "es")
+        self.assertIn("105,00 USD (+5,00%)", md)
+        self.assertIn("No operar", md)
+        self.assertNotIn("<b>A & Co</b>", page)
+        self.assertEqual(page.count("<svg"), 2)
+        self.assertEqual(rep.markdown({"swing": [], "intraday": []}, "en"), "No setups now.")
+
+    def test_spark(self):
+        self.assertEqual(rep.spark([1, 2, 3]), "\u2581\u2584\u2588".replace("\u2584", rep.BLOCKS[round(3.5)]))
+        self.assertEqual(rep.spark([5, 5]), rep.BLOCKS[3] * 2)
 
 
 if __name__ == "__main__":

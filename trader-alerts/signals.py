@@ -38,6 +38,34 @@ STALE_MIN = 40  # an older quote means a closed market (early close, holiday), w
 TARGET_ATR, STOP_ATR, HOLD, RSI_MAX = 2.0, 3.0, 20, 10
 
 
+# Yahoo suffix or exchange code -> TradingView exchange
+TV_SUFFIX = {"DE": "XETR", "F": "FWB", "L": "LSE", "T": "TSE", "KS": "KRX", "HK": "HKEX", "NS": "NSE",
+             "PA": "EURONEXT", "AS": "EURONEXT", "CO": "OMXCOP", "MC": "BME", "MI": "MIL", "SW": "SIX"}
+TV_US = {"NMS": "NASDAQ", "NGM": "NASDAQ", "NCM": "NASDAQ", "NYQ": "NYSE", "ASE": "AMEX", "PCX": "AMEX"}
+TV_OTHER = {"^GSPC": "SP:SPX", "^NDX": "NASDAQ:NDX", "^GDAXI": "XETR:DAX", "^FTSE": "TVC:UKX", "^N225": "TVC:NI225",
+            "^HSI": "TVC:HSI", "^KS11": "KRX:KOSPI", "EURUSD=X": "FX:EURUSD", "BZ=F": "TVC:UKOIL",
+            "GC=F": "TVC:GOLD", "SI=F": "TVC:SILVER", "BTC-EUR": "COINBASE:BTCEUR"}
+
+
+def tradingview(symbol, exchange=None):
+    """Chart link, or a TradingView symbol search when the exchange is not known."""
+    name = TV_OTHER.get(symbol)
+    if not name:
+        base, _, suffix = symbol.partition(".")
+        if suffix in TV_SUFFIX:
+            if suffix == "HK":
+                base = base.lstrip("0")
+            elif suffix == "L":  # London pads two-letter codes: BP. ; share classes use a dot: BT.A
+                base = base.replace("-", ".") if "-" in base else base + "." if len(base) == 2 else base
+            elif suffix == "CO":
+                base = base.replace("-", "_")
+            name = TV_SUFFIX[suffix] + ":" + base
+        else:
+            market = TV_US.get(exchange)
+            name = (market + ":" if market else "") + base.replace("-", ".")
+    return "https://www.tradingview.com/chart/?symbol=" + urllib.parse.quote(name, safe="")
+
+
 def fetch(symbol, span, interval):
     url = URL % (urllib.parse.quote(symbol), span, interval)
     last = None
@@ -191,7 +219,7 @@ def load(symbol, now, live=False):
                and now - meta["regularMarketTime"] < STALE_MIN * 60)
     past = s[:-1] if is_open else s
     return {"symbol": symbol, "name": meta.get("longName") or meta.get("shortName") or symbol,
-            "currency": meta.get("currency"), "price": meta["regularMarketPrice"],
+            "currency": meta.get("currency"), "exchange": meta.get("exchangeName"), "price": meta["regularMarketPrice"],
             "quote_age_min": round((now - meta["regularMarketTime"]) / 60), "open": is_open,
             "session_start": period.get("start", 0), "bars": b, "ind": ind, "today": s[-1] if s else [],
             "provisional": provisional,
@@ -272,6 +300,9 @@ def scan(symbols, now=None, top=None, live=False):
            "backtest": back, "swing": [], "intraday": [], "errors": errors, "scanned": len(data)}
     for x in data:
         base = {k: x[k] for k in ("symbol", "name", "currency", "price", "quote_age_min", "open")}
+        base["tradingview"] = tradingview(x["symbol"], x["exchange"])
+        base["closes"] = [[dt.datetime.fromtimestamp(b[0], dt.timezone.utc).strftime("%Y-%m-%d"), round(b[4], 6)]
+                          for b in x["bars"][-60:]]
         for kind, sig in (("swing", swing_signal(x, dips)), ("intraday", intraday_signal(x))):
             if sig:
                 if kind == "intraday":
@@ -282,6 +313,7 @@ def scan(symbols, now=None, top=None, live=False):
                     for k in ("entry", "stop", "target"):
                         if k in sig:
                             sig[k + "_eur"] = round(sig[k] / rate, 4)
+                    sig["closes_eur"] = [[d, round(c / rate, 4)] for d, c in base["closes"]]
                 out[kind].append(dict(base, **sig))
     out["swing"].sort(key=lambda r: -r["expected_pct"])
     out["intraday"].sort(key=lambda r: (r["state"] == "failed", abs(r["to_entry_pct"])))
