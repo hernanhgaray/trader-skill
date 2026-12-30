@@ -65,5 +65,22 @@ class Stats(unittest.TestCase):
         self.assertAlmostEqual(sig.win_for([(0, 1)] * 5, {"win_pct": 40.0}), 42.9)
 
 
+class Euro(unittest.TestCase):
+    def test_pence_and_missing_rates(self):
+        old = sig.fetch
+        try:
+            def fake(symbol, span, interval):
+                if symbol == "EURKRW=X":
+                    raise RuntimeError("no data")
+                return {"meta": {"regularMarketPrice": 0.85}}
+            sig.fetch = fake
+            r = sig.eur_rates(["GBp", "EUR", "KRW", None])
+        finally:
+            sig.fetch = old
+        self.assertAlmostEqual(r["GBp"], 85.0)
+        self.assertEqual(r["EUR"], 1.0)
+        self.assertNotIn("KRW", r)
+
+
 if __name__ == "__main__":
     unittest.main()

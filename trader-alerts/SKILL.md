@@ -67,13 +67,14 @@ python3 "${CLAUDE_SKILL_DIR}/alerts.py" reset aapl-above-350
 ## Setups for a watchlist
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/signals.py" --symbols ALV.DE,AAPL,GC=F     # or --symbols-file, --json
+python3 "${CLAUDE_SKILL_DIR}/signals.py" --symbols ALV.DE,AAPL,GC=F     # or --symbols-file, --json, --top 10
 ```
 
 Read only. It scans Yahoo symbols for two swing rules (a pullback in an
 uptrend, a 20-day breakout) and one intraday rule (a break of the first 30
 minutes), with entry, stop and exit. Each run backtests every rule on that
-same list, after costs, and prints the win rate and the average trade.
+same list, after costs, and prints the win rate and the average trade. `--top`
+keeps only setups that can still be entered, and `--json` adds prices in euros.
 
 - Always show the win rate next to the average trade: a rule can win 6 times
   in 10 and still lose money.

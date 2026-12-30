@@ -236,7 +236,25 @@ def intraday_signal(x):
             "to_entry_pct": round(100 * (hi / p - 1), 2), "late": p > hi + 0.5 * (hi - lo)}
 
 
-def scan(symbols, now=None):
+def eur_rates(currencies):
+    """Units of each currency per euro. Yahoo quotes London in pence (GBp)."""
+    out = {"EUR": 1.0}
+    for c in sorted(set(filter(None, currencies)) - {"EUR"}):
+        try:
+            rate = fetch("EUR%s=X" % c.upper(), "5d", "1d")["meta"]["regularMarketPrice"]
+            out[c] = rate * 100 if c == "GBp" else rate
+        except (RuntimeError, KeyError):
+            pass  # no rate: the row simply has no euro prices
+    return out
+
+
+def actionable(kind, s):
+    if kind == "swing":
+        return not s["chased"]
+    return s["state"] != "failed" and s["range_final"] and not s["late"]
+
+
+def scan(symbols, now=None, top=None):
     now = now or time.time()
     data, errors = [], []
 
@@ -251,8 +269,8 @@ def scan(symbols, now=None):
             (errors if isinstance(r, str) else data).append(r)
     back = {r: stats([t for x in data for t in x["swing"][r]]) for r in RULES}
     back["orb30"] = stats([t for x in data for t in x["orb"]])
-    fx = next((x["price"] for x in data if x["symbol"] == "EURUSD=X"), None)
-    out = {"as_of_utc": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%d %H:%M"), "eurusd": fx,
+    rates = eur_rates(x["currency"] for x in data)
+    out = {"as_of_utc": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%d %H:%M"), "per_eur": rates,
            "backtest": back, "swing": [], "intraday": [], "errors": errors, "scanned": len(data)}
     for x in data:
         base = {k: x[k] for k in ("symbol", "name", "currency", "price", "quote_age_min", "open")}
@@ -261,14 +279,25 @@ def scan(symbols, now=None):
                 own = x["orb"] if kind == "intraday" else x["swing"][sig["rule"]]
                 sig["win_pct"] = win_for(own, back[sig["rule"]])
                 sig["tradable"] = back[sig["rule"]]["tradable"]
+                sig["avg_pct"] = back[sig["rule"]]["avg_pct"]
+                rate = rates.get(x["currency"])
+                if rate and not x["symbol"].startswith("^") and "=" not in x["symbol"]:
+                    for k in ("entry", "stop", "target", "ma5"):
+                        if k in sig:
+                            sig[k + "_eur"] = round(sig[k] / rate, 4)
                 out[kind].append(dict(base, **sig))
         out["swing"].sort(key=lambda r: -(r["win_pct"] or 0))
         out["intraday"].sort(key=lambda r: (r["state"] != "broken_out", r["state"] == "failed", -(r["win_pct"] or 0)))
+    for kind in ("swing", "intraday"):
+        good = [s for s in out[kind] if actionable(kind, s)]
+        out[kind + "_actionable"] = len(good)
+        if top:
+            out[kind] = good[:top]
     return out
 
 
 def show(r):
-    print("%s UTC, %d symbols, delayed quotes. EURUSD %s" % (r["as_of_utc"], r["scanned"], r["eurusd"]))
+    print("%s UTC, %d symbols, delayed quotes" % (r["as_of_utc"], r["scanned"]))
     print("\nBacktest after costs")
     for k, v in r["backtest"].items():
         print("  %-9s %5d trades  win %s%%  average %s%%  halves %s  %s" % (
@@ -296,6 +325,7 @@ def main(argv=None):
     ap.add_argument("--symbols", help="comma separated Yahoo symbols")
     ap.add_argument("--symbols-file", help="one symbol per line")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--top", type=int, help="only the best N setups of each kind that can still be entered")
     a = ap.parse_args(argv)
     names = (a.symbols or "").split(",")
     if a.symbols_file:
@@ -304,7 +334,7 @@ def main(argv=None):
     names = list(dict.fromkeys(n.strip() for n in names if n.strip()))
     if not names:
         ap.error("give --symbols or --symbols-file")
-    r = scan(names)
+    r = scan(names, top=a.top)
     print(json.dumps(r, indent=1)) if a.json else show(r)
     return 0 if r["scanned"] else 1
 
