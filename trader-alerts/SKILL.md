@@ -64,6 +64,24 @@ python3 "${CLAUDE_SKILL_DIR}/alerts.py" reset aapl-above-350
   `get_stock_snapshot`, IBKR `get_price_snapshot`) and write them into
   `trader/prices.json` as `{"as_of": "...", "prices": {"AAPL": 341.27}}`.
 
+## Setups for a watchlist
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/signals.py" --symbols ALV.DE,AAPL,GC=F     # or --symbols-file, --json
+```
+
+Read only. It scans Yahoo symbols for two swing rules (a pullback in an
+uptrend, a 20-day breakout) and one intraday rule (a break of the first 30
+minutes), with entry, stop and exit. Each run backtests every rule on that
+same list, after costs, and prints the win rate and the average trade.
+
+- Always show the win rate next to the average trade: a rule can win 6 times
+  in 10 and still lose money.
+- When a rule says NOT TRADABLE, say so first. Never present it as a buy.
+- "LATE", "MOVED OVER 1 ATR" and "range not final" mean do not enter now.
+- The list is today's names, so the backtest leaves out companies that failed
+  and reads better than real life.
+
 ## The NYSE clock
 
 Regular session 9:30 a.m. to 4:00 p.m. New York time, closed on weekends and
