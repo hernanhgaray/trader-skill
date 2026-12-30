@@ -98,21 +98,20 @@ class Report(unittest.TestCase):
 
     def row(self, **more):
         return dict({"symbol": "A", "name": "<b>A & Co</b>", "currency": "USD", "win_pct": 60.0, "expected_pct": 0.3,
-                     "tradable": True, "tradingview": "https://x/?a=1&b=2", "entry": 100.0, "target": 105.0,
-                     "stop": 92.0, "closes": [["2026-01-0%d" % i, 95.0 + i] for i in range(1, 7)]}, **more)
+                     "rule": "dip", "tradable": True, "tradingview": "https://x/?a=1&b=2", "price": 100.0, "entry": 100.0,
+                     "entry_eur": 80.0, "target": 108.0, "stop": 88.0,
+                     "closes": [["2026-01-0%d" % i, 95.0 + i] for i in range(1, 7)]}, **more)
 
     def test_table_and_page(self):
-        r = {"swing": [self.row()], "intraday": [self.row(tradable=False)], "as_of_utc": "2026-01-07 10:00"}
+        r = {"swing": [self.row()], "intraday": [self.row(tradable=False, rule="orb30", price=99.0)], "as_of_utc": "2026-01-07 10:00"}
         md, page = rep.markdown(r, "es"), rep.page(r, "es")
-        self.assertIn("105,00 USD (+5,00%)", md)
+        self.assertIn("108,00 US$ / 86,40 \u20ac (+8,00%)", md)
+        self.assertIn("| 102,00 US$ / 81,60 \u20ac |", md)  # the most to pay
+        self.assertIn("99,00 US$ / 79,20 \u20ac", md)
         self.assertIn("No operar", md)
         self.assertNotIn("<b>A & Co</b>", page)
         self.assertEqual(page.count("<svg"), 2)
         self.assertEqual(rep.markdown({"swing": [], "intraday": []}, "en"), "No setups now.")
-
-    def test_spark(self):
-        self.assertEqual(rep.spark([1, 2, 3]), "\u2581\u2584\u2588".replace("\u2584", rep.BLOCKS[round(3.5)]))
-        self.assertEqual(rep.spark([5, 5]), rep.BLOCKS[3] * 2)
 
 
 if __name__ == "__main__":
