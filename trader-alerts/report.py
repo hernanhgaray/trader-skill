@@ -6,8 +6,8 @@
 
 Prints a Markdown table (price now, exits, TradingView link) and, with --html,
 writes one page with a price chart per setup: the last 60 closes, the profit
-zone up to the target and the loss zone down to the stop. Prices are shown in
-the currency of the stock and in euros. Reads the file, no network.
+zone up to the target and the loss zone down to the stop. Prices are in
+euros when there is a rate, with one decimal (two under 10). Reads the file, no network.
 """
 import argparse
 import html
@@ -55,28 +55,27 @@ SIGNS = {"USD": "US$", "EUR": "\u20ac", "GBp": "p", "JPY": "\u00a5"}
 
 
 def number(x, lang, signed=False):
-    digits = 2 if abs(x) >= 1 else 4
-    s = ("%+.*f" if signed else "%.*f") % (digits if not signed else 2, x)
-    if not signed:
-        s = "{:,.{}f}".format(x, digits)
+    digits = 1 if signed or abs(x) >= 10 else 2 if abs(x) >= 0.1 else 4
+    s = "{:{}{}.{}f}".format(x, "+" if signed else "", ",", digits)
     return s.translate(str.maketrans(",.", ".,")) if lang == "es" else s
 
 
-def money(x, currency, lang):
-    return (number(x, lang) + " " + SIGNS.get(currency, currency or "")).strip()
+def in_eur(s):
+    """The same setup with every price in euros, when the scan had a rate."""
+    if "entry_eur" not in s:
+        return dict(s, unit="" if s["symbol"].startswith("^") else SIGNS.get(s["currency"], s["currency"] or ""))
+    k = s["entry_eur"] / s["entry"]
+    new = {f: s[f] * k for f in ("price", "entry", "target", "stop")}
+    return dict(s, unit="\u20ac", closes=[[d, c * k] for d, c in s["closes"]], **new)
 
 
-def both(s, key, lang):
-    """(price as the exchange quotes it, the same in euros or "")."""
-    index = s["symbol"].startswith("^")
-    own = money(s[key], None if index else s["currency"], lang)
-    if "entry_eur" not in s or s["currency"] == "EUR":
-        return own, ""
-    return own, money(s[key] * s["entry_eur"] / s["entry"], "EUR", lang)
+def price(s, key, lang):
+    return (number(s[key], lang) + " " + s["unit"]).strip()
 
 
 def ready(s):
     """Add the most to pay: a quarter of the way to the target. Beyond it the odds shown no longer hold."""
+    s = in_eur(s)
     return dict(s, limit=s["entry"] + (s["target"] - s["entry"]) / 4 if s["rule"] == "dip" else s["entry"])
 
 
@@ -90,16 +89,15 @@ def change(s, key, lang):
 
 def markdown(r, lang):
     t = TEXT[lang]
-    pair = lambda s, k: " / ".join(x for x in both(s, k, lang) if x)
     out = ["| " + " | ".join(["", t["asset"], t["now"], t["max"], t["target"], t["stop"], t["win"], t["avg"],
                               t["status"], "TradingView"]) + " |", "|" + "---|" * 10]
     for kind in ("swing", "intraday"):
         for s in map(ready, r[kind]):
-            limit = pair(s, "limit") if s["rule"] == "dip" else "%s %s" % (t["over"].lower(), pair(s, "limit"))
+            limit = price(s, "limit", lang) if s["rule"] == "dip" else "%s %s" % (t["over"].lower(), price(s, "limit", lang))
             out.append("| " + " | ".join([
-                t[kind], "%s (%s)" % (s["name"].replace("|", "/"), s["symbol"]), pair(s, "price"), limit,
-                "%s (%s)" % (pair(s, "target"), change(s, "target", lang)),
-                "%s (%s)" % (pair(s, "stop"), change(s, "stop", lang)), "%.0f%%" % s["win_pct"],
+                t[kind], "%s (%s)" % (s["name"].replace("|", "/"), s.get("german_ticker", s["symbol"])), price(s, "price", lang), limit,
+                "%s (%s)" % (price(s, "target", lang), change(s, "target", lang)),
+                "%s (%s)" % (price(s, "stop", lang), change(s, "stop", lang)), "%.0f%%" % s["win_pct"],
                 number(s["expected_pct"], lang, True) + "%", status(s, t),
                 "[%s](%s)" % (t["view"], s["tradingview"])]) + " |")
     return "\n".join(out) if r["swing"] or r["intraday"] else t["none"]
@@ -113,7 +111,7 @@ def svg(s, lang):
     right, top, tall = 330.0, 10.0, 150.0  # the labels go to the right of the plot
     y = lambda p: top + tall * (hi - p) / ((hi - lo) or 1)
     pts = [[round(4 + (right - 34) * i / max(1, len(v) - 1), 1), round(y(p), 1),
-            "%s: %s" % (d, money(p, None if s["symbol"].startswith("^") else s["currency"], lang))]
+            "%s: %s" % (d, (number(p, lang) + " " + s["unit"]).strip())]
            for i, (d, p) in enumerate(s["closes"])]
     ty, ey, sy = y(target), y(entry), y(stop)
     # labels keep 14 px between them even when the levels are close
@@ -138,15 +136,13 @@ def card(s, lang):
     e = html.escape
 
     def item(label, key, extra=""):
-        own, eur = both(s, key, lang)
         return "<div><dt>%s</dt><dd>%s<small>%s</small></dd></div>" % (
-            label, e(own), e(" \u00b7 ".join(x for x in (eur, extra) if x)))
+            label, e(price(s, key, lang)), extra)
 
-    own, eur = both(s, "price", lang)
     return ('<article class="card"><div class="top"><div><b>%s</b><small>%s \u00b7 %s</small></div>'
-            '<div class="price"><small>%s</small><strong>%s</strong><small>%s</small></div></div>%s<dl>%s%s%s</dl>'
+            '<div class="price"><small>%s</small><strong>%s</strong></div></div>%s<dl>%s%s%s</dl>'
             '<div class="end"><span>%s <b>%.0f%%</b> \u00b7 %s <b>%s%%</b></span><a href="%s" target="_blank" rel="noopener">TradingView</a></div></article>'
-            % (e(s["name"]), e(s["symbol"]), status(s, t), t["now"], e(own), e(eur), svg(s, lang),
+            % (e(s["name"]), e(s.get("german_ticker", s["symbol"])), status(s, t), t["now"], e(price(s, "price", lang)), svg(s, lang),
                item(t["max"] if s["rule"] == "dip" else t["over"], "limit"),
                item(t["target"], "target", change(s, "target", lang)), item(t["stop"], "stop", change(s, "stop", lang)),
                t["win"], s["win_pct"], t["avg"], number(s["expected_pct"], lang, True), e(s["tradingview"])))

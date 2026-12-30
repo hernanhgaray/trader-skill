@@ -67,7 +67,7 @@ python3 "${CLAUDE_SKILL_DIR}/alerts.py" reset aapl-above-350
 ## Setups for a watchlist
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/signals.py" --symbols ALV.DE,AAPL,GC=F     # or --symbols-file, --json, --top 10
+python3 "${CLAUDE_SKILL_DIR}/signals.py" --symbols ALV.DE,AAPL,GC=F     # or --symbols-file, --json, --top 10, --gettex (links in euros)
 python3 "${CLAUDE_SKILL_DIR}/report.py" signals.json --html report.html   # mini charts, --lang en or es
 ```
 

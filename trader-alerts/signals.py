@@ -26,6 +26,7 @@ older and the newer half of the history. Past results do not promise future ones
 import argparse
 import datetime as dt
 import json
+import re
 import sys
 import time
 import urllib.parse
@@ -64,6 +65,57 @@ def tradingview(symbol, exchange=None):
             market = TV_US.get(exchange)
             name = (market + ":" if market else "") + base.replace("-", ".")
     return "https://www.tradingview.com/chart/?symbol=" + urllib.parse.quote(name, safe="")
+
+
+# German tickers that the name search misses (checked 2026-12-30); the price check below still applies
+GERMAN = dict(x.split("=") for x in (
+    "TSLA=TL0 TMUS=TM5 AGNC=4OQ1 GSBD=GSB DOW=2OY MRK=6MK TEF.MC=TNE5 T=SOBA JPM=CMC BAC=NCB WFC=NWT GS=GOS MS=DWD "
+    "ABBV=4AB TJX=TJX GEV=Y5C WMB=WMB NEE=FP3 AMT=A0T AMAT=AP2 GOOGL=ABEA AMZN=AMZ STAN.L=STD 6501.T=HIA1 "
+    "8306.T=MFZ 2318.HK=PZX 9618.HK=013C").split())
+GERMAN_EXCHANGES = ("DE", "F", "MU", "SG", "DU", "HM", "HA", "BE")
+
+
+def german_ticker(symbol, name, eur):
+    """The ticker used on German exchanges, gettex included, or None. A match must quote within 6% in euros."""
+    if symbol.endswith(".DE"):
+        return symbol[:-3]
+
+    def fits(candidate):
+        try:
+            m = fetch(candidate, "5d", "1d")["meta"]
+            return m["currency"] == "EUR" and abs(m["regularMarketPrice"] / eur - 1) < 0.06
+        except (RuntimeError, KeyError):
+            return False
+
+    if symbol in GERMAN and fits(GERMAN[symbol] + ".F"):
+        return GERMAN[symbol]
+    seen = set()
+    words = re.sub(r"(?i)[,.&]|\b(the|inc|corporation|company|limited|ltd|plc|incorporated)\b", " ", name).split()
+    for q in (name, " ".join(words[:2])):
+        url = "https://query1.finance.yahoo.com/v1/finance/search?newsCount=0&quotesCount=40&q=" + urllib.parse.quote(q)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=15) as fh:
+                found = json.load(fh).get("quotes", [])
+        except (OSError, ValueError):
+            continue
+        for x in found:
+            base, _, suffix = x.get("symbol", "").rpartition(".")
+            if suffix in GERMAN_EXCHANGES and 0 < len(base) <= 5 and base not in seen and x.get("quoteType") == "EQUITY":
+                seen.add(base)
+                if fits(x["symbol"]):
+                    return base
+    return None
+
+
+def gettex(s):
+    """Point the chart link at the gettex listing in euros when there is one."""
+    if s["symbol"].startswith("^") or "=" in s["symbol"] or "entry_eur" not in s or s["symbol"] == "BTC-EUR":
+        return
+    code = german_ticker(s["symbol"], s["name"], s["price"] * s["entry_eur"] / s["entry"])
+    if code:
+        s["german_ticker"] = code
+        s["tradingview"] = "https://www.tradingview.com/chart/?symbol=" + urllib.parse.quote("GETTEX:" + code, safe="")
 
 
 def fetch(symbol, span, interval):
@@ -358,6 +410,7 @@ def main(argv=None):
     ap.add_argument("--top", type=int, help="only the best N setups of each kind that can still be entered")
     ap.add_argument("--live", action="store_true",
                     help="also read today's unfinished daily bar; those setups can still vanish at the close")
+    ap.add_argument("--gettex", action="store_true", help="link the charts to gettex, in euros (use with --top)")
     a = ap.parse_args(argv)
     names = (a.symbols or "").split(",")
     if a.symbols_file:
@@ -367,6 +420,9 @@ def main(argv=None):
     if not names:
         ap.error("give --symbols or --symbols-file")
     r = scan(names, top=a.top, live=a.live)
+    if a.gettex:
+        with ThreadPoolExecutor(3) as pool:
+            list(pool.map(gettex, r["swing"] + r["intraday"]))
     print(json.dumps(r, indent=1)) if a.json else show(r)
     return 0 if r["scanned"] else 1
 

@@ -89,6 +89,20 @@ class Euro(unittest.TestCase):
         self.assertNotIn("KRW", r)
 
 
+class German(unittest.TestCase):
+    def test_a_match_must_have_the_right_price(self):
+        old = sig.fetch
+        try:
+            sig.fetch = lambda s, a, b: {"meta": {"currency": "EUR", "regularMarketPrice": 360.0}}
+            self.assertEqual(sig.german_ticker("ALV.DE", "Allianz", 1.0), "ALV")
+            self.assertEqual(sig.german_ticker("TSLA", "Tesla, Inc.", 355.0), "TL0")
+            row = {"symbol": "TSLA", "name": "Tesla, Inc.", "price": 380.0, "entry": 380.0, "entry_eur": 358.0}
+            sig.gettex(row)
+            self.assertTrue(row["tradingview"].endswith("=GETTEX%3ATL0"))
+        finally:
+            sig.fetch = old
+
+
 class Report(unittest.TestCase):
     def test_tradingview_names(self):
         for args, want in ((("ALV.DE",), "XETR:ALV"), (("0700.HK",), "HKEX:700"), (("BP.L",), "LSE:BP."),
@@ -105,10 +119,12 @@ class Report(unittest.TestCase):
     def test_table_and_page(self):
         r = {"swing": [self.row()], "intraday": [self.row(tradable=False, rule="orb30", price=99.0)], "as_of_utc": "2026-01-07 10:00"}
         md, page = rep.markdown(r, "es"), rep.page(r, "es")
-        self.assertIn("108,00 US$ / 86,40 \u20ac (+8,00%)", md)
-        self.assertIn("| 102,00 US$ / 81,60 \u20ac |", md)  # the most to pay
-        self.assertIn("99,00 US$ / 79,20 \u20ac", md)
+        self.assertIn("86,4 \u20ac (+8,0%)", md)
+        self.assertIn("| 81,6 \u20ac |", md)  # the most to pay
+        self.assertIn("79,2 \u20ac", md)
         self.assertIn("No operar", md)
+        self.assertNotIn("$", md)
+        self.assertEqual([rep.number(x, "es") for x in (1234.56, 9.876, 0.5)], ["1.234,6", "9,88", "0,50"])
         self.assertNotIn("<b>A & Co</b>", page)
         self.assertEqual(page.count("<svg"), 2)
         self.assertEqual(rep.markdown({"swing": [], "intraday": []}, "en"), "No setups now.")
