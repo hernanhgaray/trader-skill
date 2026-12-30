@@ -3,6 +3,7 @@ import unittest
 from _load import load
 
 sig = load("trader-alerts", "signals")
+rep = load("trader-alerts", "report")
 
 
 def day(prices, start=0):
@@ -29,20 +30,29 @@ class Swing(unittest.TestCase):
     def rows(self, closes):
         return [[86400 * i, c, c + 1, c - 1, c] for i, c in enumerate(closes)]
 
-    def test_setups(self):
+    def test_dip_needs_an_uptrend_and_a_fall(self):
         up = [100 + 0.5 * i for i in range(230)]
-        for closes, want in ((up + [220], "breakout"), (up + [210, 206, 203], "pullback"),
-                             (up + [90], None), (up[:150], None)):
+        for closes, want in ((up + [210, 206, 203], True), (up + [220], False), (up + [90], False), (up[:150], False)):
             b = self.rows(closes)
-            self.assertEqual(sig.setup(b, sig.indicators(b), len(b) - 1), want)
+            self.assertEqual(sig.is_dip(b, sig.indicators(b), len(b) - 1), want)
 
-    def test_entry_is_the_next_open_and_a_gap_fills_at_the_open(self):
-        b = self.rows([100] * 230 + [110] + [111] * 40)
-        b[231][1:] = [112, 113, 111, 112]
-        b[232][1:] = [70, 71, 69, 70]  # gaps far under the stop
-        t, r = sig.swing_trades(b, sig.indicators(b), "breakout")[0]
-        self.assertEqual(t, b[230][0])
-        self.assertAlmostEqual(r, 70 / 112 - 1 - sig.SWING_COST)
+    def test_target_stop_gap_and_time_exits(self):
+        def run(*days):
+            b = self.rows([100] * 30)
+            for k, d in enumerate(days):
+                b[1 + k][1:] = d
+            return sig.swing_trade(b, 2.0, 0)
+        flat = [100, 101, 99, 100]
+        self.assertAlmostEqual(run(flat, [101, 105, 100, 104])[1], 0.04 - sig.SWING_COST)
+        self.assertAlmostEqual(run(flat, [100, 105, 93, 100])[1], -0.06 - sig.SWING_COST)  # both: the stop
+        self.assertAlmostEqual(run(flat, [80, 81, 79, 80])[1], -0.20 - sig.SWING_COST)  # gap under the stop
+        self.assertEqual(run(flat)[0], sig.HOLD)
+
+    def test_odds_scale_with_volatility(self):
+        past = [(i, 0.02 - sig.SWING_COST, 0.01) for i in range(30)] + [(i, -0.04 - sig.SWING_COST, 0.04) for i in range(30)]
+        calm, wild = sig.dip_odds(past, 0.01), sig.dip_odds(past, 0.04)
+        self.assertEqual((calm[0], wild[0]), (100.0, 0.0))
+        self.assertAlmostEqual(wild[1], 100 * (0.5 * 0.04 - sig.SWING_COST))
 
     def test_running_day_is_dropped(self):
         b = self.rows([1, 2, 3])
@@ -61,9 +71,6 @@ class Stats(unittest.TestCase):
         self.assertFalse(sig.stats([(i, 0.05 if i < 100 else -0.01) for i in range(200)])["tradable"])
         self.assertTrue(sig.stats([(i, 0.01) for i in range(200)])["tradable"])
 
-    def test_small_samples_lean_on_the_whole_list(self):
-        self.assertAlmostEqual(sig.win_for([(0, 1)] * 5, {"win_pct": 40.0}), 42.9)
-
 
 class Euro(unittest.TestCase):
     def test_pence_and_missing_rates(self):
@@ -80,6 +87,47 @@ class Euro(unittest.TestCase):
         self.assertAlmostEqual(r["GBp"], 85.0)
         self.assertEqual(r["EUR"], 1.0)
         self.assertNotIn("KRW", r)
+
+
+class German(unittest.TestCase):
+    def test_a_match_must_have_the_right_price(self):
+        old = sig.fetch
+        try:
+            sig.fetch = lambda s, a, b: {"meta": {"currency": "EUR", "regularMarketPrice": 360.0}}
+            self.assertEqual(sig.german_ticker("ALV.DE", "Allianz", 1.0), "ALV")
+            self.assertEqual(sig.german_ticker("TSLA", "Tesla, Inc.", 355.0), "TL0")
+            row = {"symbol": "TSLA", "name": "Tesla, Inc.", "price": 380.0, "entry": 380.0, "entry_eur": 358.0}
+            sig.gettex(row)
+            self.assertTrue(row["tradingview"].endswith("=GETTEX%3ATL0"))
+        finally:
+            sig.fetch = old
+
+
+class Report(unittest.TestCase):
+    def test_tradingview_names(self):
+        for args, want in ((("ALV.DE",), "XETR:ALV"), (("0700.HK",), "HKEX:700"), (("BP.L",), "LSE:BP."),
+                           (("BT-A.L",), "LSE:BT.A"), (("AAPL", "NMS"), "NASDAQ:AAPL"), (("BRK-B", "NYQ"), "NYSE:BRK.B"),
+                           (("NOVO-B.CO",), "OMXCOP:NOVO_B"), (("GC=F",), "TVC:GOLD"), (("XYZ", "???"), "XYZ")):
+            self.assertTrue(sig.tradingview(*args).endswith("=" + want.replace(":", "%3A")), args)
+
+    def row(self, **more):
+        return dict({"symbol": "A", "name": "<b>A & Co</b>", "currency": "USD", "win_pct": 60.0, "expected_pct": 0.3,
+                     "rule": "dip", "tradable": True, "tradingview": "https://x/?a=1&b=2", "price": 100.0, "entry": 100.0,
+                     "entry_eur": 80.0, "target": 108.0, "stop": 88.0,
+                     "closes": [["2026-01-0%d" % i, 95.0 + i] for i in range(1, 7)]}, **more)
+
+    def test_table_and_page(self):
+        r = {"swing": [self.row()], "intraday": [self.row(tradable=False, rule="orb30", price=99.0)], "as_of_utc": "2026-01-07 10:00"}
+        md, page = rep.markdown(r, "es"), rep.page(r, "es")
+        self.assertIn("86,4 \u20ac (+8,0%)", md)
+        self.assertIn("| 81,6 \u20ac |", md)  # the most to pay
+        self.assertIn("79,2 \u20ac", md)
+        self.assertIn("No operar", md)
+        self.assertNotIn("$", md)
+        self.assertEqual([rep.number(x, "es") for x in (1234.56, 9.876, 0.5)], ["1.234,6", "9,88", "0,50"])
+        self.assertNotIn("<b>A & Co</b>", page)
+        self.assertEqual(page.count("<svg"), 2)
+        self.assertEqual(rep.markdown({"swing": [], "intraday": []}, "en"), "No setups now.")
 
 
 if __name__ == "__main__":
