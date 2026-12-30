@@ -29,20 +29,29 @@ class Swing(unittest.TestCase):
     def rows(self, closes):
         return [[86400 * i, c, c + 1, c - 1, c] for i, c in enumerate(closes)]
 
-    def test_setups(self):
+    def test_dip_needs_an_uptrend_and_a_fall(self):
         up = [100 + 0.5 * i for i in range(230)]
-        for closes, want in ((up + [220], "breakout"), (up + [210, 206, 203], "pullback"),
-                             (up + [90], None), (up[:150], None)):
+        for closes, want in ((up + [210, 206, 203], True), (up + [220], False), (up + [90], False), (up[:150], False)):
             b = self.rows(closes)
-            self.assertEqual(sig.setup(b, sig.indicators(b), len(b) - 1), want)
+            self.assertEqual(sig.is_dip(b, sig.indicators(b), len(b) - 1), want)
 
-    def test_entry_is_the_next_open_and_a_gap_fills_at_the_open(self):
-        b = self.rows([100] * 230 + [110] + [111] * 40)
-        b[231][1:] = [112, 113, 111, 112]
-        b[232][1:] = [70, 71, 69, 70]  # gaps far under the stop
-        t, r = sig.swing_trades(b, sig.indicators(b), "breakout")[0]
-        self.assertEqual(t, b[230][0])
-        self.assertAlmostEqual(r, 70 / 112 - 1 - sig.SWING_COST)
+    def test_target_stop_gap_and_time_exits(self):
+        def run(*days):
+            b = self.rows([100] * 30)
+            for k, d in enumerate(days):
+                b[1 + k][1:] = d
+            return sig.swing_trade(b, 2.0, 0)
+        flat = [100, 101, 99, 100]
+        self.assertAlmostEqual(run(flat, [101, 105, 100, 104])[1], 0.04 - sig.SWING_COST)
+        self.assertAlmostEqual(run(flat, [100, 105, 93, 100])[1], -0.06 - sig.SWING_COST)  # both: the stop
+        self.assertAlmostEqual(run(flat, [80, 81, 79, 80])[1], -0.20 - sig.SWING_COST)  # gap under the stop
+        self.assertEqual(run(flat)[0], sig.HOLD)
+
+    def test_odds_scale_with_volatility(self):
+        past = [(i, 0.02 - sig.SWING_COST, 0.01) for i in range(30)] + [(i, -0.04 - sig.SWING_COST, 0.04) for i in range(30)]
+        calm, wild = sig.dip_odds(past, 0.01), sig.dip_odds(past, 0.04)
+        self.assertEqual((calm[0], wild[0]), (100.0, 0.0))
+        self.assertAlmostEqual(wild[1], 100 * (0.5 * 0.04 - sig.SWING_COST))
 
     def test_running_day_is_dropped(self):
         b = self.rows([1, 2, 3])
@@ -60,9 +69,6 @@ class Stats(unittest.TestCase):
     def test_both_halves_must_make_money(self):
         self.assertFalse(sig.stats([(i, 0.05 if i < 100 else -0.01) for i in range(200)])["tradable"])
         self.assertTrue(sig.stats([(i, 0.01) for i in range(200)])["tradable"])
-
-    def test_small_samples_lean_on_the_whole_list(self):
-        self.assertAlmostEqual(sig.win_for([(0, 1)] * 5, {"win_pct": 40.0}), 42.9)
 
 
 class Euro(unittest.TestCase):

@@ -7,19 +7,21 @@ It never places an order and writes nothing.
     python3 signals.py --symbols ALV.DE,BAS.DE,AAPL,GC=F
     python3 signals.py --symbols-file watchlist.txt --json
 
-Swing rules (long only, on finished daily bars, bought at the next open):
-  pullback  close above its 200-day average and RSI(2) under 5.
-            Out: first close above the 5-day average, 10 days, or a 3 ATR stop.
-  breakout  close above the high of the 20 days before, and above its 200-day
-            average. Out: after 20 days, or a 2 ATR stop.
+Swing rule (long only, on finished daily bars, bought at the next open):
+  dip       close above its 200-day average and RSI(2) under 10.
+            Target: 2 ATR. Stop: 3 ATR. Out after 20 days if neither is hit.
+            The target is nearer than the stop, so wins are frequent and
+            small and losses are rarer and bigger. "any_day" in the backtest
+            is the same trade bought on any day of an uptrend: compare them.
 Intraday rule (long only):
   orb30     price breaks the high of the first 30 minutes. Stop: the low of
             those 30 minutes. Target: 2 times the risk. Out at the close.
 
-The win rate printed is the share of past trades of that rule, on the symbols
-asked for, that made money after costs. A rule is "tradable" only when its
-average trade was positive in both the older and the newer half of the
-history. Past results do not promise future ones.
+The win rate of a dip is the one of past dips in assets that move about as
+much, and its expected result scales with how much the asset moves. A single
+asset's own record is not used: it did not predict its later record. A rule is
+"tradable" only when its average trade was positive after costs in both the
+older and the newer half of the history. Past results do not promise future ones.
 """
 import argparse
 import datetime as dt
@@ -33,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=%s&interval=%s"
 SWING_COST, INTRA_COST = 0.002, 0.001
 STALE_MIN = 40  # an older quote means a closed market (early close, holiday), whatever the clock says
-SHRINK = 100  # a symbol needs this many past trades to count as much as the whole list
+TARGET_ATR, STOP_ATR, HOLD, RSI_MAX = 2.0, 3.0, 20, 10
 
 
 def fetch(symbol, span, interval):
@@ -80,7 +82,7 @@ def finished(daily, meta, now):
 def indicators(b):
     c = [x[4] for x in b]
     n, up, dn = len(b), 0.0, 0.0
-    ind = {"ma5": [], "ma200": [], "rsi2": [], "atr": [], "hi20": []}
+    ind = {"ma200": [], "rsi2": [], "atr": []}
     tr = []
     for i in range(n):
         d = c[i] - c[i - 1] if i else 0.0
@@ -89,46 +91,46 @@ def indicators(b):
         ind["rsi2"].append(100 * up / (up + dn) if up + dn else 50.0)
         prev = c[i - 1] if i else c[i]
         tr.append(max(b[i][2] - b[i][3], abs(b[i][2] - prev), abs(b[i][3] - prev)))
-        for name, w, src in (("ma5", 5, c), ("ma200", 200, c), ("atr", 14, tr)):
+        for name, w, src in (("ma200", 200, c), ("atr", 14, tr)):
             win = src[max(0, i - w + 1):i + 1]
             ind[name].append(sum(win) / len(win))
-        ind["hi20"].append(max(x[2] for x in b[max(0, i - 20):i]) if i else b[i][2])
     return ind
 
 
-def setup(b, ind, i):
-    if i < 200 or b[i][4] <= ind["ma200"][i]:
-        return None
-    if ind["rsi2"][i] < 5:
-        return "pullback"
-    if b[i][4] > ind["hi20"][i]:
-        return "breakout"
-    return None
+def is_dip(b, ind, i):
+    return i >= 200 and b[i][4] > ind["ma200"][i] and ind["rsi2"][i] < RSI_MAX and ind["atr"][i] > 0
 
 
-RULES = {"pullback": (3.0, 10), "breakout": (2.0, 20)}  # stop in ATR, most days held
+def swing_trade(b, atr, i):
+    """Buy at the open after day i: (last day held, return after costs)."""
+    entry = b[i + 1][1]
+    target, stop = entry + TARGET_ATR * atr, entry - STOP_ATR * atr
+    for j in range(i + 1, i + HOLD + 1):
+        if b[j][3] <= stop:  # when one bar touches both, count the stop
+            return j, min(stop, b[j][1]) / entry - 1 - SWING_COST
+        if b[j][2] >= target:
+            return j, max(target, b[j][1]) / entry - 1 - SWING_COST
+    return j, b[j][4] / entry - 1 - SWING_COST
 
 
-def swing_trades(b, ind, rule):
-    stop_atr, hold = RULES[rule]
+def swing_trades(b, ind, picked):
+    """Rows of (time, return, ATR as a share of the price), one trade at a time."""
     out, i = [], 200
-    while i < len(b) - hold - 2:
-        if setup(b, ind, i) != rule:
-            i += 1
-            continue
-        entry, stop, exit_ = b[i + 1][1], b[i + 1][1] - stop_atr * ind["atr"][i], None
-        for j in range(i + 1, i + hold + 1):
-            if b[j][3] <= stop:
-                exit_ = min(stop, b[j][1])
-                break
-            if rule == "pullback" and b[j][4] > ind["ma5"][j]:
-                exit_ = b[j + 1][1]
-                break
-        if exit_ is None:
-            exit_ = b[j][4]
-        out.append((b[i][0], exit_ / entry - 1 - SWING_COST))
-        i = j + 1
+    while i < len(b) - HOLD - 1:
+        if picked(i) and ind["atr"][i] > 0:
+            j, r = swing_trade(b, ind["atr"][i], i)
+            out.append((b[i][0], r, ind["atr"][i] / b[i][4]))
+            i = j
+        i += 1
     return out
+
+
+def dip_odds(trades, atr_pct):
+    """Win rate among the third of past dips closest in volatility, and the expected result in percent."""
+    near = sorted(trades, key=lambda x: abs(x[2] - atr_pct))[:max(1, len(trades) // 3)]
+    in_atr = sum((x[1] + SWING_COST) / x[2] for x in trades) / len(trades)
+    return (round(100 * sum(x[1] > 0 for x in near) / len(near), 1),
+            round(100 * (in_atr * atr_pct - SWING_COST), 2))
 
 
 def sessions(b, offset):
@@ -173,18 +175,13 @@ def stats(trades):
             "tradable": len(r) >= 100 and min(halves) > 0}
 
 
-def win_for(own, pool):
-    """The symbol's own win rate, pulled toward the whole list's when it has few trades."""
-    if pool["win_pct"] is None:
-        return None
-    wins = sum(x[1] > 0 for x in own)
-    return round(100 * (wins + SHRINK * pool["win_pct"] / 100) / (len(own) + SHRINK), 1)
-
-
-def load(symbol, now):
+def load(symbol, now, live=False):
     d, m = fetch(symbol, "10y", "1d"), fetch(symbol, "60d", "15m")
     meta = m["meta"]
-    b = finished(bars(d, adjust=True), d["meta"], now)
+    b = bars(d, adjust=True)
+    done = finished(b, d["meta"], now)
+    provisional = live and len(done) < len(b)
+    b = b if live else done
     if len(b) < 260:
         raise RuntimeError("%s: only %d daily bars" % (symbol, len(b)))
     ind = indicators(b)
@@ -197,23 +194,23 @@ def load(symbol, now):
             "currency": meta.get("currency"), "price": meta["regularMarketPrice"],
             "quote_age_min": round((now - meta["regularMarketTime"]) / 60), "open": is_open,
             "session_start": period.get("start", 0), "bars": b, "ind": ind, "today": s[-1] if s else [],
-            "swing": {r: swing_trades(b, ind, r) for r in RULES},
+            "provisional": provisional,
+            "dip": swing_trades(b, ind, lambda i: is_dip(b, ind, i)),
+            "any_day": swing_trades(b, ind, lambda i: i % 7 == 0 and b[i][4] > ind["ma200"][i]),
             "orb": [t for t in map(orb_trade, past) if t]}
 
 
-def swing_signal(x):
+def swing_signal(x, dips):
     b, ind, i = x["bars"], x["ind"], len(x["bars"]) - 1
-    rule = setup(b, ind, i)
-    if not rule:
+    if not dips or not is_dip(b, ind, i):
         return None
-    stop_atr, hold = RULES[rule]
     p, atr = x["price"], ind["atr"][i]
-    return {"rule": rule, "signal_day": dt.datetime.fromtimestamp(b[i][0], dt.timezone.utc).strftime("%Y-%m-%d"),
-            "entry": p, "stop": p - stop_atr * atr, "risk_pct": round(100 * stop_atr * atr / p, 2),
-            "exit": ("first daily close above the 5-day average (now %.4g) or %d trading days"
-                     % (ind["ma5"][i], hold)) if rule == "pullback" else "after %d trading days" % hold,
-            "ma5": ind["ma5"][i], "rsi2": round(ind["rsi2"][i], 1), "max_days": hold,
-            "chased": abs(p - b[i][4]) > atr}
+    win, avg = dip_odds(dips, atr / p)
+    return {"rule": "dip", "signal_day": dt.datetime.fromtimestamp(b[i][0], dt.timezone.utc).strftime("%Y-%m-%d"),
+            "provisional": x["provisional"], "win_pct": win, "expected_pct": avg,
+            "entry": p, "target": p + TARGET_ATR * atr, "stop": p - STOP_ATR * atr,
+            "gain_pct": round(100 * TARGET_ATR * atr / p, 2), "risk_pct": round(100 * STOP_ATR * atr / p, 2),
+            "max_days": HOLD, "rsi2": round(ind["rsi2"][i], 1), "chased": abs(p - b[i][4]) > atr}
 
 
 def intraday_signal(x):
@@ -254,40 +251,40 @@ def actionable(kind, s):
     return s["state"] != "failed" and s["range_final"] and not s["late"]
 
 
-def scan(symbols, now=None, top=None):
+def scan(symbols, now=None, top=None, live=False):
     now = now or time.time()
     data, errors = [], []
 
     def one(s):
         try:
-            return load(s, now)
+            return load(s, now, live)
         except Exception as exc:
             return str(exc)
 
     with ThreadPoolExecutor(3) as pool:
         for r in pool.map(one, symbols):
             (errors if isinstance(r, str) else data).append(r)
-    back = {r: stats([t for x in data for t in x["swing"][r]]) for r in RULES}
-    back["orb30"] = stats([t for x in data for t in x["orb"]])
+    dips = [t for x in data for t in x["dip"]]
+    back = {"dip": stats(dips), "any_day": stats([t for x in data for t in x["any_day"]]),
+            "orb30": stats([t for x in data for t in x["orb"]])}
     rates = eur_rates(x["currency"] for x in data)
     out = {"as_of_utc": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%d %H:%M"), "per_eur": rates,
            "backtest": back, "swing": [], "intraday": [], "errors": errors, "scanned": len(data)}
     for x in data:
         base = {k: x[k] for k in ("symbol", "name", "currency", "price", "quote_age_min", "open")}
-        for kind, sig in (("swing", swing_signal(x)), ("intraday", intraday_signal(x))):
+        for kind, sig in (("swing", swing_signal(x, dips)), ("intraday", intraday_signal(x))):
             if sig:
-                own = x["orb"] if kind == "intraday" else x["swing"][sig["rule"]]
-                sig["win_pct"] = win_for(own, back[sig["rule"]])
+                if kind == "intraday":
+                    sig["win_pct"], sig["expected_pct"] = back["orb30"]["win_pct"], back["orb30"]["avg_pct"]
                 sig["tradable"] = back[sig["rule"]]["tradable"]
-                sig["avg_pct"] = back[sig["rule"]]["avg_pct"]
                 rate = rates.get(x["currency"])
                 if rate and not x["symbol"].startswith("^") and "=" not in x["symbol"]:
-                    for k in ("entry", "stop", "target", "ma5"):
+                    for k in ("entry", "stop", "target"):
                         if k in sig:
                             sig[k + "_eur"] = round(sig[k] / rate, 4)
                 out[kind].append(dict(base, **sig))
-        out["swing"].sort(key=lambda r: -(r["win_pct"] or 0))
-        out["intraday"].sort(key=lambda r: (r["state"] != "broken_out", r["state"] == "failed", -(r["win_pct"] or 0)))
+    out["swing"].sort(key=lambda r: -r["expected_pct"])
+    out["intraday"].sort(key=lambda r: (r["state"] == "failed", abs(r["to_entry_pct"])))
     for kind in ("swing", "intraday"):
         good = [s for s in out[kind] if actionable(kind, s)]
         out[kind + "_actionable"] = len(good)
@@ -305,9 +302,10 @@ def show(r):
             "tradable" if v["tradable"] else "NOT TRADABLE: no edge"))
     print("\nSwing")
     for s in r["swing"]:
-        print("  %-10s %-9s win %s%%  entry %.5g %s  stop %.5g (-%s%%)  exit: %s%s  quote %d min old" % (
-            s["symbol"], s["rule"], s["win_pct"], s["entry"], s["currency"], s["stop"], s["risk_pct"], s["exit"],
-            "  MOVED OVER 1 ATR, skip" if s["chased"] else "", s["quote_age_min"]))
+        print("  %-10s win %s%%  expected %+.2f%%  entry %.5g %s  target %.5g (+%s%%)  stop %.5g (-%s%%)  %d days at most%s%s" % (
+            s["symbol"], s["win_pct"], s["expected_pct"], s["entry"], s["currency"], s["target"], s["gain_pct"],
+            s["stop"], s["risk_pct"], s["max_days"], "  PROVISIONAL until the close" if s["provisional"] else "",
+            "  MOVED OVER 1 ATR, skip" if s["chased"] else ""))
     print("\nIntraday")
     for s in r["intraday"]:
         if s["state"] != "failed":
@@ -326,6 +324,8 @@ def main(argv=None):
     ap.add_argument("--symbols-file", help="one symbol per line")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--top", type=int, help="only the best N setups of each kind that can still be entered")
+    ap.add_argument("--live", action="store_true",
+                    help="also read today's unfinished daily bar; those setups can still vanish at the close")
     a = ap.parse_args(argv)
     names = (a.symbols or "").split(",")
     if a.symbols_file:
@@ -334,7 +334,7 @@ def main(argv=None):
     names = list(dict.fromkeys(n.strip() for n in names if n.strip()))
     if not names:
         ap.error("give --symbols or --symbols-file")
-    r = scan(names, top=a.top)
+    r = scan(names, top=a.top, live=a.live)
     print(json.dumps(r, indent=1)) if a.json else show(r)
     return 0 if r["scanned"] else 1
 
