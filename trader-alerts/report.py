@@ -19,12 +19,14 @@ TEXT = {
            "over": "Buy if it breaks", "target": "Sell with a gain", "stop": "Sell with a loss", "avg": "Expected",
            "status": "Status", "view": "Open chart", "swing": "Swing", "intraday": "Intraday", "none": "No setups now.",
            "ok": "Confirmed", "prov": "Provisional", "no": "Do not trade: loses in the backtest",
+           "low": "Falling market", "strong": "Rising market", "orb30": "Intraday",
            "chart": "closing price, last 3 months",
            "foot": "Delayed quotes, %s UTC. Education and tooling, not financial advice. Nothing was ordered."},
     "es": {"title": "Señales de trading", "asset": "Activo", "win": "Prob. de ganar", "now": "Precio actual",
            "max": "No pagar más de", "over": "Comprar si supera", "target": "Vender con ganancia", "stop": "Vender con pérdida",
            "avg": "Resultado esperado", "status": "Estado", "view": "Ver gráfico", "swing": "Swing", "intraday": "Intradía",
            "none": "No hay señales ahora.", "ok": "Confirmada", "prov": "Provisional",
+           "low": "Mercado en caída", "strong": "Mercado subiendo", "orb30": "Intradía",
            "no": "No operar: pierde en la prueba histórica", "chart": "precio de cierre, últimos 3 meses",
            "foot": "Precios con retraso, %s UTC. No es asesoramiento financiero. No se puso ninguna orden."},
 }
@@ -65,7 +67,7 @@ def in_eur(s):
     if "entry_eur" not in s:
         return dict(s, unit="" if s["symbol"].startswith("^") else SIGNS.get(s["currency"], s["currency"] or ""))
     k = s["entry_eur"] / s["entry"]
-    new = {f: s[f] * k for f in ("price", "entry", "target", "stop")}
+    new = {f: s[f] * k for f in ("price", "entry", "limit", "target", "stop")}
     return dict(s, unit="\u20ac", closes=s.get("closes_eur") or [[d, c * k] for d, c in s["closes"]], **new)
 
 
@@ -74,9 +76,8 @@ def price(s, key, lang):
 
 
 def ready(s):
-    """Add the most to pay: a quarter of the way to the target. Beyond it the odds shown no longer hold."""
-    s = in_eur(s)
-    return dict(s, limit=s["entry"] + (s["target"] - s["entry"]) / 4 if s["rule"] == "dip" else s["entry"])
+    """Prices in euros, and the most to pay: beyond it the odds shown no longer hold."""
+    return in_eur(dict(s, limit=s.get("limit", s["entry"])))
 
 
 def status(s, t):
@@ -95,9 +96,9 @@ def markdown(r, lang):
                              + [t["status"]] * mixed + ["TradingView"]) + " |", "|" + "---|" * (9 + mixed)]
     for kind in ("swing", "intraday"):
         for s in map(ready, r[kind]):
-            limit = price(s, "limit", lang) if s["rule"] == "dip" else "%s %s" % (t["over"].lower(), price(s, "limit", lang))
+            limit = price(s, "limit", lang) if kind == "swing" else "%s %s" % (t["over"].lower(), price(s, "limit", lang))
             out.append("| " + " | ".join([
-                t[kind], "%s (%s)" % (s["name"].replace("|", "/"), s.get("german_ticker", s["symbol"])), price(s, "price", lang), limit,
+                t[s["rule"]], "%s (%s)" % (s["name"].replace("|", "/"), s.get("german_ticker", s["symbol"])), price(s, "price", lang), limit,
                 "%s (%s)" % (price(s, "target", lang), change(s, "target", lang)),
                 "%s (%s)" % (price(s, "stop", lang), change(s, "stop", lang)), "%.0f%%" % s["win_pct"],
                 number(s["expected_pct"], lang, True) + "%"] + [status(s, t)] * mixed
@@ -141,11 +142,11 @@ def card(s, lang):
         return "<div><dt>%s</dt><dd>%s<small>%s</small></dd></div>" % (
             label, e(price(s, key, lang)), extra)
 
-    return ('<article class="card"><div class="top"><div><b>%s</b><small>%s \u00b7 %s</small></div>'
+    return ('<article class="card"><div class="top"><div><b>%s</b><small>%s \u00b7 %s \u00b7 %s</small></div>'
             '<div class="price"><small>%s</small><strong>%s</strong></div></div>%s<dl>%s%s%s</dl>'
             '<div class="end"><span>%s <b>%.0f%%</b> \u00b7 %s <b>%s%%</b></span><a href="%s" target="_blank" rel="noopener">TradingView</a></div></article>'
-            % (e(s["name"]), e(s.get("german_ticker", s["symbol"])), status(s, t), t["now"], e(price(s, "price", lang)), svg(s, lang),
-               item(t["max"] if s["rule"] == "dip" else t["over"], "limit"),
+            % (e(s["name"]), e(s.get("german_ticker", s["symbol"])), t[s["rule"]], status(s, t), t["now"], e(price(s, "price", lang)), svg(s, lang),
+               item(t["over"] if s["rule"] == "orb30" else t["max"], "limit"),
                item(t["target"], "target", change(s, "target", lang)), item(t["stop"], "stop", change(s, "stop", lang)),
                t["win"], s["win_pct"], t["avg"], number(s["expected_pct"], lang, True), e(s["tradingview"])))
 
