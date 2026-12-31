@@ -145,6 +145,46 @@ class Gap(unittest.TestCase):
         self.assertEqual(sc.step(s, found, now + 6.41 * 3600), [])
 
 
+class Strong(unittest.TestCase):
+    """Sixty weekdays whose 15:35 price swings 1% up and down around 100, then today."""
+
+    def plan(self, price, minutes=0):
+        day, closes, rows = dt.datetime(2026, 12, 1, 15, 35, tzinfo=sc.DE), 0, []
+        back = [day - dt.timedelta(n) for n in range(1, 90)]
+        for d in reversed([b for b in back if b.weekday() < 5][:60]):
+            closes += 1
+            c = 100.0 + closes % 2
+            rows += [[d.timestamp() - 600, 50, 50, 50, 50.0], [d.timestamp() - 300, c, c, c, c], [d.timestamp(), 70, 70, 70, 70.0]]
+        return sc.strong_plan(rows, sc.DE, day.timestamp() + 60 * minutes, price)
+
+    def test_level_before_the_check_and_entry_at_it(self):
+        why, (order,) = self.plan(100.0, -30)
+        self.assertEqual((why, order["side"], order["at"]), (None, 1, "15:35"))
+        self.assertAlmostEqual(order["level"], 100 * (1 + order["risk"]))
+        self.assertAlmostEqual(order["risk"], 0.0102, 3)
+        self.assertIsNone(self.plan(102.0, 1)[1][0]["level"])
+
+    def test_no_entry_on_a_normal_day_or_late(self):
+        self.assertEqual(self.plan(100.5, 1), ("not strong", []))
+        self.assertEqual(self.plan(95.0, 1), ("not strong", []))
+        self.assertEqual(self.plan(102.0, 25), ("signal passed", []))
+        self.assertEqual(self.plan(100.5, 25), ("not strong", []))
+
+    def test_needs_fifty_days(self):
+        day = dt.datetime(2026, 12, 1, 15, 35, tzinfo=sc.DE).timestamp()
+        rows = [[day - 86400 * n - 300, 1, 1, 1, 1.0] for n in range(40, 0, -1)]
+        self.assertEqual(sc.strong_plan(rows, sc.DE, day, 2.0), ("bars too old", []))
+
+    def test_trade_ends_at_its_own_hour(self):
+        now = dt.datetime(2026, 12, 1, 15, 36, tzinfo=sc.DE).timestamp()
+        order = {"side": 1, "kind": "now", "entry": 101.0, "stop": 100.0, "target": 102.0, "until": now + 114 * 60}
+        found, s = {"rule": "strong", "bid": 100.9, "ask": 101.0, "source": "onvista", "orders": [order]}, {}
+        self.assertEqual([e for e, _ in sc.step(s, found, now)], ["enter"])
+        self.assertEqual(sc.step(s, found, now + 113 * 60), [])
+        self.assertEqual([e for e, _ in sc.step(s, found, now + 114 * 60)], ["time"])
+        self.assertEqual(sc.step(s, found, now + 115 * 60), [])
+
+
 class Watch(unittest.TestCase):
     T = dt.datetime(2026, 11, 23, 11, 0, tzinfo=NY).timestamp()
 
