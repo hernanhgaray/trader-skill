@@ -66,7 +66,7 @@ def in_eur(s):
         return dict(s, unit="" if s["symbol"].startswith("^") else SIGNS.get(s["currency"], s["currency"] or ""))
     k = s["entry_eur"] / s["entry"]
     new = {f: s[f] * k for f in ("price", "entry", "target", "stop")}
-    return dict(s, unit="\u20ac", closes=[[d, c * k] for d, c in s["closes"]], **new)
+    return dict(s, unit="\u20ac", closes=s.get("closes_eur") or [[d, c * k] for d, c in s["closes"]], **new)
 
 
 def price(s, key, lang):
@@ -89,8 +89,10 @@ def change(s, key, lang):
 
 def markdown(r, lang):
     t = TEXT[lang]
-    out = ["| " + " | ".join(["", t["asset"], t["now"], t["max"], t["target"], t["stop"], t["win"], t["avg"],
-                              t["status"], "TradingView"]) + " |", "|" + "---|" * 10]
+    # the status column only appears when some row is not a confirmed setup
+    mixed = any(status(s, t) != t["ok"] for s in r["swing"] + r["intraday"])
+    out = ["| " + " | ".join(["", t["asset"], t["now"], t["max"], t["target"], t["stop"], t["win"], t["avg"]]
+                             + [t["status"]] * mixed + ["TradingView"]) + " |", "|" + "---|" * (9 + mixed)]
     for kind in ("swing", "intraday"):
         for s in map(ready, r[kind]):
             limit = price(s, "limit", lang) if s["rule"] == "dip" else "%s %s" % (t["over"].lower(), price(s, "limit", lang))
@@ -98,8 +100,8 @@ def markdown(r, lang):
                 t[kind], "%s (%s)" % (s["name"].replace("|", "/"), s.get("german_ticker", s["symbol"])), price(s, "price", lang), limit,
                 "%s (%s)" % (price(s, "target", lang), change(s, "target", lang)),
                 "%s (%s)" % (price(s, "stop", lang), change(s, "stop", lang)), "%.0f%%" % s["win_pct"],
-                number(s["expected_pct"], lang, True) + "%", status(s, t),
-                "[%s](%s)" % (t["view"], s["tradingview"])]) + " |")
+                number(s["expected_pct"], lang, True) + "%"] + [status(s, t)] * mixed
+                + ["[%s](%s)" % (t["view"], s["tradingview"])]) + " |")
     return "\n".join(out) if r["swing"] or r["intraday"] else t["none"]
 
 

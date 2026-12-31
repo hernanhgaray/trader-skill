@@ -314,14 +314,28 @@ def intraday_signal(x):
 
 
 def eur_rates(currencies):
-    """Units of each currency per euro. Yahoo quotes London in pence (GBp)."""
-    out = {"EUR": 1.0}
+    """Units of each currency per euro: the rate now, and the daily history. Yahoo quotes London in pence (GBp)."""
+    out, past = {"EUR": 1.0}, {}
     for c in sorted(set(filter(None, currencies)) - {"EUR"}):
         try:
-            rate = fetch("EUR%s=X" % c.upper(), "5d", "1d")["meta"]["regularMarketPrice"]
-            out[c] = rate * 100 if c == "GBp" else rate
+            res, k = fetch("EUR%s=X" % c.upper(), "6mo", "1d"), 100 if c == "GBp" else 1
+            out[c] = res["meta"]["regularMarketPrice"] * k
+            # currency bars start at midnight in London, which is 23:00 UTC of the day before in summer
+            past[c] = [(dt.datetime.fromtimestamp(a + 3600, dt.timezone.utc).strftime("%Y-%m-%d"), b * k)
+                       for a, b in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]) if b]
         except (RuntimeError, KeyError):
             pass  # no rate: the row simply has no euro prices
+    return out, past
+
+
+def closes_in_eur(closes, rate, past):
+    """Each close at the exchange rate of its own day; the last one at the rate now, like the entry."""
+    out = []
+    for d, c in closes:
+        known = [x for day, x in past if day <= d]
+        out.append([d, round(c / (known[-1] if known else rate), 4)])
+    if out:
+        out[-1][1] = round(closes[-1][1] / rate, 4)
     return out
 
 
@@ -347,7 +361,7 @@ def scan(symbols, now=None, top=None, live=False):
     dips = [t for x in data for t in x["dip"]]
     back = {"dip": stats(dips), "any_day": stats([t for x in data for t in x["any_day"]]),
             "orb30": stats([t for x in data for t in x["orb"]])}
-    rates = eur_rates(x["currency"] for x in data)
+    rates, past = eur_rates(x["currency"] for x in data)
     out = {"as_of_utc": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%d %H:%M"), "per_eur": rates,
            "backtest": back, "swing": [], "intraday": [], "errors": errors, "scanned": len(data)}
     for x in data:
@@ -365,7 +379,7 @@ def scan(symbols, now=None, top=None, live=False):
                     for k in ("entry", "stop", "target"):
                         if k in sig:
                             sig[k + "_eur"] = round(sig[k] / rate, 4)
-                    sig["closes_eur"] = [[d, round(c / rate, 4)] for d, c in base["closes"]]
+                    sig["closes_eur"] = closes_in_eur(base["closes"], rate, past.get(x["currency"], []))
                 out[kind].append(dict(base, **sig))
     out["swing"].sort(key=lambda r: -r["expected_pct"])
     out["intraday"].sort(key=lambda r: (r["state"] == "failed", abs(r["to_entry_pct"])))
