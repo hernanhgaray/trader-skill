@@ -102,17 +102,19 @@ python3 "${CLAUDE_SKILL_DIR}/scalp.py" DAX NVDA SAP.DE       # some of them, or 
 Long and short orders with entry, gain exit and loss exit. The price is the
 real-time onvista one or the asset is discarded; the levels come from Yahoo
 five-minute bars. An order lives 30 minutes and a trade at most two hours,
-never overnight. NASDAQ uses the noise area rule, tested on 2016 to 2026: it
-checks every half hour from 10:00 New York, so run it a few minutes before to get
-both levels and just after to confirm. "Do not trade" means the rule lost in the check: say so, and
-never present that row as a recommendation. "On trial" is the best of 35 tries
-on 60 days, which luck alone can give: paper trade it first. Run it only when
+never overnight; NASDAQ, GOLD and SILVER may hold until the New York close. NASDAQ
+uses the noise area rule, tested on 2016 to 2026: it checks every half hour from
+10:00 New York, so run it a few minutes before to get both levels and just after
+to confirm. GOLD and SILVER sell short after a big gap down, tested on 2006 to
+2026: only from 9:35 to 9:45 New York, about 20 and 12 days a year. "Do not trade" means the rule lost in the check: say so, and
+never present that row as a recommendation. "On trial" is the best of
+many tries, which luck alone can give: paper trade it first. Run it only when
 asked, and again before acting, because a signal ages in minutes.
 
 For "watch it for an hour or two", run it in the background and relay each line:
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/scalp.py" --watch 120 --lang es    # NASDAQ, DAX and BRENT, one pass a minute
+python3 "${CLAUDE_SKILL_DIR}/scalp.py" --watch 120 --lang es    # NASDAQ, GOLD and SILVER, one pass a minute
 ```
 
 It says when to get ready, when to enter and when to leave, and stays quiet

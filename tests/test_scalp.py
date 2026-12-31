@@ -109,6 +109,42 @@ class Noise(unittest.TestCase):
         self.assertEqual(sc.noise_plan(rows, NY, 570, 960, self.day + 960), ("calm market", []))
 
 
+class Gap(unittest.TestCase):
+    """Twenty-one days that close at 100 with a range of 2%, then an open."""
+
+    def plan(self, opens, minutes=6):
+        first, series = dt.datetime(2026, 11, 2, 9, 30, tzinfo=NY), []
+        today = first + dt.timedelta(29)
+        for price in opens:
+            days = [d for d in (first + dt.timedelta(n) for n in range(29)) if d.weekday() < 5]
+            rows = [[d.timestamp() + 300 * k, 100.0, 101.0, 99.0, 100.0] for d in days for k in range(78)]
+            rows.append([today.timestamp() - 300, 90.0, 90.0, 90.0, 90.0])  # before the open: not a session price
+            series.append(rows + [[today.timestamp(), price, price, price, price]])
+        return sc.gap_plan(series, NY, 570, 960, today.timestamp() + 60 * minutes)
+
+    def test_short_after_a_gap_wider_than_a_usual_day(self):
+        why, (order,) = self.plan([97.0])
+        self.assertEqual((why, order["side"]), (None, -1))
+        self.assertAlmostEqual(order["risk"], 1.5 * 0.02 * 97)
+        self.assertAlmostEqual(order["reach"], 1.5 * 0.02 * 97)
+
+    def test_no_signal_on_small_up_or_lonely_gaps_or_late(self):
+        self.assertEqual(self.plan([98.5]), ("no gap", []))
+        self.assertEqual(self.plan([103.0]), ("no gap", []))
+        self.assertEqual(self.plan([97.0, 99.0]), ("no gap", []))  # silver without gold
+        self.assertIsNone(self.plan([97.0, 97.0])[0])
+        self.assertEqual(self.plan([97.0], 20), ("signal passed", []))
+
+    def test_trade_lasts_until_the_close(self):
+        s, now = {}, dt.datetime(2026, 12, 1, 9, 36, tzinfo=NY).timestamp()
+        found = {"rule": "gap", "bid": 97.0, "ask": 97.1, "source": "onvista",
+                 "orders": [{"side": -1, "kind": "now", "entry": 97.0, "stop": 100.0, "target": 94.0}]}
+        self.assertEqual([e for e, _ in sc.step(s, found, now)], ["enter"])
+        self.assertEqual(sc.step(s, dict(found, orders=[]), now + 5 * 3600), [])
+        self.assertEqual([e for e, _ in sc.step(s, dict(found, orders=[]), now + 6.4 * 3600)], ["time"])
+        self.assertEqual(sc.step(s, found, now + 6.41 * 3600), [])
+
+
 class Watch(unittest.TestCase):
     T = dt.datetime(2026, 11, 23, 11, 0, tzinfo=NY).timestamp()
 
