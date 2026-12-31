@@ -4,6 +4,7 @@
     python3 scalp.py                          # the six markets
     python3 scalp.py DAX NVDA SAP.DE          # some of them, or any stock
     python3 scalp.py --lang es --json
+    python3 scalp.py --watch 120 --lang es    # one pass a minute; prints only what changes
 
 The price comes from onvista and must be real time: without a
 quote from the last three minutes the asset is discarded. The levels come from
@@ -56,6 +57,7 @@ MARKETS = {
 NOISE = (1.5, 14, 0.0114, 0.75, 10)
 # chosen on 2016 to 2021 (first part) and checked on 2022 to 2026-11-25; on 2005 to 2015, another feed, it made 0.039%
 NOISE_BACK = {"trades": 615, "win_pct": 56.4, "avg_pct": 0.121, "parts_avg_pct": [0.140, 0.107], "tradable": True}
+WATCHED = ("NASDAQ", "DAX", "BRENT")  # the ones whose rule won in both parts
 MADRID = ZoneInfo("Europe/Madrid")
 EURO = (".DE", ".PA", ".AS", ".MI", ".MC", ".BR")
 STOCK_RULE, STOCK_COST = ("range30", (3, 1, 24)), 8e-4
@@ -68,7 +70,9 @@ TEXT = {
            "range30": "Break of the first 30 minutes", "noise": "Noise area", "check": "if at {at} it is above", "check-1": "if at {at} it is below",
            "ago": "%s (%d s ago)", 1: "Buy (long)", -1: "Sell (short)", "now": "now", "limit": "if it falls to", "limit-1": "if it rises to",
            "stop": "if it breaks above", "stop-1": "if it breaks below", "ok": "On trial: won in both parts",
-           "no": "Do not trade: lost in the check", "none": "No signal", "out": "Discarded"},
+           "no": "Do not trade: lost in the check", "none": "No signal", "out": "Discarded", "enter": "ENTER NOW", "wait": "Get ready:", "target": "reached the gain exit at", "stopped": "hit the loss exit at",
+           "time": "time is up, close at", "blind": "no live price for three passes", "back": "the live price is back", "started": "watching",
+           "finished": "End of the watch: %d passes, %d entries"},
     "es": {"head": ["Activo", "Estrategia", "Precio ahora (tiempo real)", "Señal", "Entrada", "Salida con ganancia", "Salida con pérdida", "Aciertos",
                     "Resultado medio", "Veredicto"],
            "ema20": "Retroceso a la EMA 20", "yesterday": "Ruptura del máximo o mínimo de ayer",
@@ -76,7 +80,9 @@ TEXT = {
            "noise": "Zona de ruido", "check": "si a las {at} está por encima de", "check-1": "si a las {at} está por debajo de",
            "ago": "%s (hace %d s)", 1: "Comprar (long)", -1: "Vender (short)", "now": "ahora a", "limit": "si baja a", "limit-1": "si sube a",
            "stop": "si supera", "stop-1": "si pierde", "ok": "En prueba: ganó en las dos partes",
-           "no": "No operar: perdió en la comprobación", "none": "Sin señal", "out": "Descartado"},
+           "no": "No operar: perdió en la comprobación", "none": "Sin señal", "out": "Descartado", "enter": "ENTRAR AHORA", "wait": "Preparar:", "target": "llegó a la salida con ganancia en",
+           "stopped": "tocó la salida con pérdida en", "time": "se acabó el tiempo, cerrar a", "blind": "sin precio en vivo hace tres pasadas",
+           "back": "volvió el precio en vivo", "started": "vigilando", "finished": "Fin de la vigilancia: %d pasadas, %d entradas"},
 }
 WHY = {
     "es": {"no real-time price": "onvista no tiene precio en tiempo real ahora", "bars too old": "las velas llegan con demasiado atraso",
@@ -233,16 +239,28 @@ def stamp(text):
     return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 
 
-def live_quote(page, names, now):
+def live_quote(page, names, now, oldest=FRESH):
     """The newest real-time quote of those markets, or None when it is older than three minutes."""
     best = None
     for q in [page.get("quote") or {}] + ((page.get("quoteList") or {}).get("list") or []):
         if (q.get("market") or {}).get("name") in names and q.get("codeQualityPrice") == "RLT" and q.get("last"):
             at = stamp(q["datetimeLast"])
-            if now - at <= FRESH and (not best or at > best["time"]):
+            if now - at <= oldest and (not best or at > best["time"]):
                 best = {"bid": q.get("bid") or q["last"], "ask": q.get("ask") or q["last"], "last": q["last"], "time": at,
                         "before": q.get("previousLast"), "before_time": q.get("datetimePreviousLast")}
     return best
+
+
+def spare_quote(page, names, rows, now):
+    """Plan B when onvista has gone quiet: its last real-time price, moved as much as the ETF has moved since."""
+    last = live_quote(page, names, now, 26 * 3600)
+    if not last or not rows or now - rows[-1][0] > BAR + FRESH:
+        return None
+    then = [r for r in rows if r[0] <= last["time"] < r[0] + 2 * BAR]
+    if not then:
+        return None
+    price = last["last"] * rows[-1][4] / then[-1][4]
+    return dict(last, bid=price, ask=price, last=price, time=max(rows[-1][0], now - 60), spare=True)
 
 
 def scale(rows, quote):
@@ -254,7 +272,20 @@ def scale(rows, quote):
     return quote["before"] / past[-1][4] if past and at - past[-1][0] < 3600 else None
 
 
-def look(name, now=None):
+def recent_bars(symbol, extended, memory):
+    """Sixty days of bars; while watching, only today is read again."""
+    old = memory.get("bars")
+    if not old:
+        memory["bars"] = sig.bars(sig.fetch(symbol, "60d", "5m", extended))
+        return memory["bars"]
+    new = sig.bars(sig.fetch(symbol, "1d", "5m", extended))
+    if new:
+        memory["bars"] = [r for r in old if r[0] < new[0][0]] + new
+    return memory["bars"]
+
+
+def look(name, now=None, memory=None):
+    memory = {} if memory is None else memory
     out, known = {"asset": name}, name in MARKETS
     if known:
         kind, page, names, symbol, lag, zone, start, end, cost, rule, exits = MARKETS[name]
@@ -264,13 +295,19 @@ def look(name, now=None):
             return dict(out, why="unknown hours")
         zone, start, end = (DE, 540, 1050) if name.endswith(EURO) else (NY, 570, 960)
     out["rule"] = rule
-    rows = sig.bars(sig.fetch(symbol, "60d", "5m", known and symbol[0] != "^"))
+    rows = recent_bars(symbol, known and symbol[0] != "^", memory)
     if len(rows) < 300:
         return dict(out, why="no bars")
     x = features(rows, zone, start, end)
     if known:
-        out["backtest"] = NOISE_BACK if rule == "noise" else judge(backtest(rows, x, rule, exits, cost, lag), sorted({d for d, i in zip(x["day"], x["in"]) if i}))
-        quote = live_quote(sig.onvista_live(page, kind), names, now or time.time())
+        memory["back"] = memory.get("back") or (NOISE_BACK if rule == "noise" else judge(backtest(rows, x, rule, exits, cost, lag), sorted({d for d, i in zip(x["day"], x["in"]) if i})))
+        out["backtest"] = memory["back"]
+        if time.time() - memory.get("page_time", 0) > 300:  # onvista stores its pages that long
+            memory["page"], memory["page_time"] = sig.onvista_page(page, kind), time.time()
+        prices = sig.onvista_live(page, kind, memory["page"])
+        quote = live_quote(prices, names, now or time.time())
+        if not quote and symbol[0] != "^":
+            quote = spare_quote(prices, names, rows, now or time.time())
         ratio = 1.0 if symbol[0] == "^" else quote and scale(rows, quote)
     else:
         out["backtest"] = STOCK_BACK
@@ -283,7 +320,7 @@ def look(name, now=None):
     if not quote:
         return dict(out, why="no real-time price")
     clock, i = now or time.time(), len(rows) - 1
-    out.update(bid=quote["bid"], ask=quote["ask"], quote_age_s=round(clock - quote["time"]))
+    out.update(bid=quote["bid"], ask=quote["ask"], quote_age_s=round(clock - quote["time"]), source="ETF" if quote.get("spare") else "onvista")
     at = dt.datetime.fromtimestamp(clock, zone)
     if at.weekday() > 4 or not start + 5 <= at.hour * 60 + at.minute < end - (20 if rule == "noise" else 45):
         return dict(out, why="outside its hours")
@@ -310,6 +347,87 @@ def look(name, now=None):
         out["orders"].append({"side": side, "kind": how, "entry": entry, "stop": entry - side * risk,
                               "target": entry + side * risk * exits[1], "valid_min": VALID * BAR // 60, "hold_min": exits[2] * BAR // 60})
     return out if out["orders"] else dict(out, why="no setup")
+
+
+def reached(order, bid, ask):
+    """Whether the price now fills a waiting order. A noise level only counts at its check time, which look() handles."""
+    price = ask if order["side"] > 0 else bid
+    return {"now": True, "stop": (price - order["entry"]) * order["side"] >= 0,
+            "limit": (price - order["entry"]) * order["side"] <= 0}.get(order["kind"], False)
+
+
+def step(state, found, clock):
+    """One pass of the watch over one asset: the events since the pass before."""
+    if "bid" not in found:
+        state["blind"] = state.get("blind", 0) + 1
+        return [("blind", None)] if state["blind"] == 3 else []
+    events = [("back", None)] if state.get("blind", 0) >= 3 else []
+    state["blind"], bid, ask = 0, found["bid"], found["ask"]
+    trade = state.get("trade")
+    if trade:
+        price = bid if trade["side"] > 0 else ask
+        why = ("target" if (price - trade["target"]) * trade["side"] >= 0 else "stopped" if (price - trade["stop"]) * trade["side"] <= 0
+               else "time" if clock >= trade["until"] else None)
+        if why:
+            state["trade"], state["waiting"] = None, []
+            events.append((why, dict(trade, exit=price)))
+        return events
+    day = dt.datetime.fromtimestamp(clock, NY).date()
+    fresh, noise = found.get("orders") or [], found["rule"] == "noise"
+    if noise and state.get("done") == day:
+        return events
+    # an order given in an earlier pass may have been crossed since, which removes it from the new list
+    for order in [o for o in state.get("waiting") or [] if o["dies"] > clock] + fresh:
+        if reached(order, bid, ask):
+            entry = ask if order["side"] > 0 else bid
+            moved = entry - order["entry"]
+            close = dt.datetime.combine(day, dt.time(15, 55), NY).timestamp()
+            trade = dict(order, entry=entry, target=order["target"] + moved, stop=order["stop"] + (0 if noise else moved),
+                         until=close if noise else clock + 60 * order["hold_min"])
+            state.update(trade=trade, waiting=[], done=day)
+            return events + [("enter", trade)]
+    new = [(o["side"], o.get("at"), o["kind"]) for o in fresh]
+    if fresh and new != state.get("told"):
+        events += [("wait", o) for o in fresh]
+    if fresh:
+        state["told"] = new
+        state["waiting"] = [dict(o, dies=clock + 60 * o.get("valid_min", 30)) for o in fresh]
+    return events
+
+
+def say(name, found, event, order, lang):
+    t, n = TEXT[lang], lambda v: number(v, lang)
+    if order is None:
+        return "%s: %s" % (name, t[event])
+    if event in ("target", "stopped", "time"):
+        return "%s: %s %s (%s%%)" % (name, t[event], n(order["exit"]), number(100 * order["side"] * (order["exit"] / order["entry"] - 1), lang, True))
+    how = "" if event == "enter" else t.get(order["kind"] + ("-1" if order["side"] < 0 else ""), t.get(order["kind"], "")).format(at=order.get("at", ""))
+    return "%s: %s %s %s %s | %s %s | %s %s | %s" % (name, t[event], t[order["side"]], how, n(order["entry"]), t["head"][5], n(order["target"]),
+                                                     t["head"][6], n(order["stop"]), found["source"])
+
+
+def watch(names, minutes, lang, every=60):
+    memory, states, end, passes, seen = {n: {} for n in names}, {n: {} for n in names}, time.time() + 60 * minutes, 0, 0
+    while time.time() < end:
+        began = time.time()
+        with ThreadPoolExecutor(3) as pool:
+            found = list(pool.map(lambda n: safe_look(n, memory[n]), names))
+        passes += 1
+        for name, one in zip(names, found):
+            if passes == 1:
+                print("%s: %s" % (name, TEXT[lang]["started"] if "bid" in one else WHY[lang].get(one["why"], one["why"])), flush=True)
+            for event, order in step(states[name], one, time.time()):
+                seen += event == "enter"
+                print(dt.datetime.now(MADRID).strftime("%H:%M ") + say(name, one, event, order, lang), flush=True)
+        time.sleep(max(1, min(every - (time.time() - began), end - time.time())))
+    print(TEXT[lang]["finished"] % (passes, seen), flush=True)
+
+
+def safe_look(name, memory=None):
+    try:
+        return look(name, memory=memory)
+    except (RuntimeError, OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
+        return {"asset": name, "why": "%s: %s" % (type(exc).__name__, exc)}
 
 
 def number(v, lang, signed=False):
@@ -343,18 +461,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Scalping orders with their backtest (trader-alerts).")
     ap.add_argument("assets", nargs="*", help="%s, or any Yahoo stock symbol; default the six markets" % ", ".join(MARKETS))
     ap.add_argument("--lang", choices=sorted(TEXT), default="en")
+    ap.add_argument("--watch", type=int, metavar="MINUTES", help="look once a minute and print only what changes")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
-    def one(name):
-        name = name.upper()
-        try:
-            return look(name)
-        except (RuntimeError, OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
-            return {"asset": name, "why": "%s: %s" % (type(exc).__name__, exc)}
-
+    names = [n.upper() for n in a.assets] or list(MARKETS)
+    if a.watch:
+        watch([n.upper() for n in a.assets] or list(WATCHED), a.watch, a.lang)
+        return 0
     with ThreadPoolExecutor(3) as pool:
-        found = list(pool.map(one, a.assets or MARKETS))
+        found = list(pool.map(safe_look, names))
     print(json.dumps(found, indent=1) if a.json else table(found, a.lang))
     return 0 if any("bid" in r for r in found) else 1
 

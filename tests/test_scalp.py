@@ -109,6 +109,58 @@ class Noise(unittest.TestCase):
         self.assertEqual(sc.noise_plan(rows, NY, 570, 960, self.day + 960), ("calm market", []))
 
 
+class Watch(unittest.TestCase):
+    T = dt.datetime(2026, 11, 23, 11, 0, tzinfo=NY).timestamp()
+
+    def found(self, price, orders=(), rule="yesterday"):
+        return {"rule": rule, "bid": price - 1, "ask": price + 1, "source": "onvista", "orders": list(orders)}
+
+    def order(self, **more):
+        return dict({"side": 1, "kind": "stop", "entry": 110.0, "target": 120.0, "stop": 100.0, "valid_min": 30, "hold_min": 120}, **more)
+
+    def names(self, events):
+        return [e for e, _ in events]
+
+    def test_wait_enter_and_gain(self):
+        s = {}
+        self.assertEqual(self.names(sc.step(s, self.found(105, [self.order()]), self.T)), ["wait"])
+        self.assertEqual(sc.step(s, self.found(106, [self.order()]), self.T + 60), [])  # said once
+        (event, trade), = sc.step(s, self.found(111), self.T + 120)  # crossed: the rule no longer lists it
+        self.assertEqual((event, trade["entry"], trade["target"], trade["stop"]), ("enter", 112, 122.0, 102.0))
+        self.assertEqual(sc.step(s, self.found(115, [self.order()]), self.T + 180), [])
+        self.assertEqual(self.names(sc.step(s, self.found(123), self.T + 240)), ["target"])
+
+    def test_old_order_dies_and_time_runs_out(self):
+        s = {}
+        sc.step(s, self.found(105, [self.order()]), self.T)
+        self.assertEqual(sc.step(s, self.found(111), self.T + 1900), [])
+        s = {}
+        sc.step(s, self.found(111, [self.order(kind="now")]), self.T)
+        self.assertEqual(self.names(sc.step(s, self.found(111), self.T + 7200)), ["time"])
+
+    def test_noise_enters_once_a_day_and_keeps_the_open_as_stop(self):
+        s, now = {}, self.order(kind="now", at="17:00")
+        waiting = self.order(kind="check", at="17:00")
+        del waiting["valid_min"], waiting["hold_min"], now["valid_min"], now["hold_min"]
+        self.assertEqual(self.names(sc.step(s, self.found(115, [waiting], "noise"), self.T - 60)), ["wait"])  # not before its time
+        (event, trade), = sc.step(s, self.found(115, [now], "noise"), self.T)
+        self.assertEqual((event, trade["stop"]), ("enter", 100.0))
+        self.assertEqual(self.names(sc.step(s, self.found(99), self.T + 60)), ["stopped"])
+        self.assertEqual(sc.step(s, self.found(115, [now], "noise"), self.T + 120), [])
+
+    def test_says_when_it_is_blind_and_when_it_sees_again(self):
+        s, none = {}, {"rule": "noise", "why": "x"}
+        self.assertEqual([self.names(sc.step(s, none, self.T)) for _ in range(4)], [[], [], ["blind"], []])
+        self.assertEqual(self.names(sc.step(s, self.found(100), self.T)), ["back"])
+
+    def test_spare_price_moves_with_the_etf(self):
+        quote = {"market": {"name": "A"}, "codeQualityPrice": "RLT", "last": 1000.0, "bid": 1000.0, "ask": 1000.0,
+                 "datetimeLast": dt.datetime.fromtimestamp(self.T, dt.timezone.utc).isoformat()}
+        rows = [[self.T - 300, 0, 0, 0, 49.0], [self.T, 0, 0, 0, 50.0], [self.T + 1200, 0, 0, 0, 51.0]]
+        self.assertAlmostEqual(sc.spare_quote({"quote": quote}, ("A",), rows, self.T + 1300)["last"], 1020.0)
+        self.assertIsNone(sc.spare_quote({"quote": quote}, ("A",), rows, self.T + 3000))
+
+
 class Live(unittest.TestCase):
     def setUp(self):
         self.rows = flat_days(6)[:78 * 5 + 12]
@@ -119,7 +171,7 @@ class Live(unittest.TestCase):
 
     def look(self, name="SP500"):
         with mock.patch.object(sc.sig, "fetch", return_value={}), mock.patch.object(sc.sig, "bars", return_value=self.rows), \
-                mock.patch.object(sc.sig, "onvista_live", return_value={"quote": self.quote}):
+                mock.patch.object(sc.sig, "onvista_page", return_value={}), mock.patch.object(sc.sig, "onvista_live", return_value={"quote": self.quote}):
             return sc.look(name, self.now)
 
     def test_levels_are_in_onvista_prices(self):
@@ -135,7 +187,8 @@ class Live(unittest.TestCase):
         for key, bad in (("codeQualityPrice", "DLY"), ("market", {"name": "Spotpreis"}),
                          ("datetimeLast", dt.datetime.fromtimestamp(self.now - 600, dt.timezone.utc).isoformat())):
             keep, self.quote[key] = self.quote[key], bad
-            self.assertEqual(self.look()["why"], "no real-time price", key)
+            with mock.patch.object(sc, "spare_quote", return_value=None):
+                self.assertEqual(self.look()["why"], "no real-time price", key)
             self.quote[key] = keep
 
     def test_no_signal_when_something_is_wrong(self):

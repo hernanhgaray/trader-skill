@@ -109,6 +109,16 @@ never present that row as a recommendation. "On trial" is the best of 35 tries
 on 60 days, which luck alone can give: paper trade it first. Run it only when
 asked, and again before acting, because a signal ages in minutes.
 
+For "watch it for an hour or two", run it in the background and relay each line:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scalp.py" --watch 120 --lang es    # NASDAQ, DAX and BRENT, one pass a minute
+```
+
+It says when to get ready, when to enter and when to leave, and stays quiet
+otherwise. When onvista goes quiet it moves its last price with the ETF, and
+the line ends in "ETF": confirm that price elsewhere before acting on it.
+
 ## The NYSE clock
 
 Regular session 9:30 a.m. to 4:00 p.m. New York time, closed on weekends and

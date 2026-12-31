@@ -136,10 +136,10 @@ def plain(symbol):
     return re.sub(r"[^A-Z0-9]", "", symbol.upper()).lstrip("0")
 
 
-def onvista_live(query, kind="aktien"):
+def onvista_live(query, kind="aktien", page=None):
     """The page with the quotes of onvista's own data service, which are seconds old. The page itself is
     stored for five minutes, so it only fills in the exchanges the service leaves out."""
-    page = onvista_page(query, kind)
+    page = page or onvista_page(query, kind)
     who = page.get("instrument") or {}
     try:
         req = urllib.request.Request(ONVISTA_DATA % (who["entityType"], who["entityValue"]), headers={"User-Agent": "Mozilla/5.0"})
