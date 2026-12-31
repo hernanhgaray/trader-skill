@@ -128,6 +128,11 @@ class Euros(unittest.TestCase):
         got = [c for _, c in sig.closes_in_eur(closes, 1.0, past)]
         self.assertEqual(got, [100.0, 200.0, 100.0, 100.0])
 
+    def test_year_range_uses_the_rate_of_each_day(self):
+        rows = [[0, 9, 11, 8, 10], [86400, 9, 12, 9, 10], [2 * 86400, 9, 10, 9, 10]]
+        self.assertEqual(sig.year_range(rows), [8, 12])
+        self.assertEqual(sig.year_range(rows, 1.0, [("1970-01-01", 1.0), ("1970-01-02", 2.0)]), [4.5, 11.0])
+
 
 class German(unittest.TestCase):
     def test_a_match_must_have_the_right_price(self):
@@ -153,7 +158,7 @@ class Report(unittest.TestCase):
     def row(self, **more):
         return dict({"symbol": "A", "name": "<b>A & Co</b>", "currency": "USD", "win_pct": 60.0, "expected_pct": 0.3,
                      "rule": "low", "limit": 102.0, "tradable": True, "tradingview": "https://x/?a=1&b=2", "price": 100.0, "entry": 100.0,
-                     "entry_eur": 80.0, "target": 108.0, "stop": 88.0,
+                     "entry_eur": 80.0, "year": [50.0, 125.0], "target": 108.0, "stop": 88.0,
                      "closes": [["2026-01-0%d" % i, 95.0 + i] for i in range(1, 7)]}, **more)
 
     def test_table_and_page(self):
@@ -161,6 +166,8 @@ class Report(unittest.TestCase):
         md, page = rep.markdown(r, "es"), rep.page(r, "es")
         self.assertIn("86,4 \u20ac (+8,0%)", md)
         self.assertIn("| 81,6 \u20ac |", md)  # the most to pay
+        self.assertIn("| 40,0 / 100,0 \u20ac |", md)
+        self.assertIn("40,0 / 100,0 \u20ac", page)
         self.assertIn("79,2 \u20ac", md)
         self.assertIn("No operar", md)
         self.assertIn("| Mercado en caída |", md)

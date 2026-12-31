@@ -345,6 +345,7 @@ def load(symbol, now, live=False):
             "currency": meta.get("currency"), "exchange": meta.get("exchangeName"), "price": meta["regularMarketPrice"],
             "quote_age_min": round((now - meta["regularMarketTime"]) / 60), "open": is_open,
             "session_start": period.get("start", 0), "bars": b, "ind": ind, "today": s[-1] if s else [],
+            "year": [r for r in bars(d) if r[0] > now - 366 * 86400],
             "provisional": provisional, "top": list(itertools.accumulate((r[4] for r in b), max)),
             "orb": [t for t in map(orb_trade, past) if t]}
 
@@ -391,7 +392,7 @@ def eur_rates(currencies):
     out, past = {"EUR": 1.0}, {}
     for c in sorted(set(filter(None, currencies)) - {"EUR"}):
         try:
-            res, k = fetch("EUR%s=X" % c.upper(), "6mo", "1d"), 100 if c == "GBp" else 1
+            res, k = fetch("EUR%s=X" % c.upper(), "2y", "1d"), 100 if c == "GBp" else 1
             out[c] = res["meta"]["regularMarketPrice"] * k
             # currency bars start at midnight in London, which is 23:00 UTC of the day before in summer
             past[c] = [(dt.datetime.fromtimestamp(a + 3600, dt.timezone.utc).strftime("%Y-%m-%d"), b * k)
@@ -410,6 +411,14 @@ def closes_in_eur(closes, rate, past):
     if out:
         out[-1][1] = round(closes[-1][1] / rate, 4)
     return out
+
+
+def year_range(rows, rate=1.0, past=()):
+    """[lowest, highest] price of the rows, each day at its own exchange rate. Not adjusted, as chart sites show it."""
+    def side(k):
+        return [c for _, c in closes_in_eur(
+            [[dt.datetime.fromtimestamp(r[0], dt.timezone.utc).strftime("%Y-%m-%d"), r[k]] for r in rows], rate, past)]
+    return [min(side(3)), max(side(2))]
 
 
 def actionable(kind, s):
@@ -456,6 +465,7 @@ def scan(symbols, now=None, top=None, live=False):
         base["tradingview"] = tradingview(x["symbol"], x["exchange"])
         base["closes"] = [[dt.datetime.fromtimestamp(b[0], dt.timezone.utc).strftime("%Y-%m-%d"), round(b[4], 6)]
                           for b in x["bars"][-60:]]
+        base["year"] = year_range(x["year"])
         for kind, sig in (("swing", swing_signal(x, trades)), ("intraday", intraday_signal(x))):
             if sig:
                 if kind == "intraday":
@@ -467,6 +477,7 @@ def scan(symbols, now=None, top=None, live=False):
                         if k in sig:
                             sig[k + "_eur"] = round(sig[k] / rate, 4)
                     sig["closes_eur"] = closes_in_eur(base["closes"], rate, past.get(x["currency"], []))
+                    sig["year_eur"] = year_range(x["year"], rate, past.get(x["currency"], []))
                 out[kind].append(dict(base, **sig))
     out["swing"].sort(key=lambda r: -r["expected_pct"])
     out["intraday"].sort(key=lambda r: (r["state"] == "failed", abs(r["to_entry_pct"])))
