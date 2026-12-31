@@ -136,8 +136,9 @@ class Euros(unittest.TestCase):
 
 class German(unittest.TestCase):
     def test_a_match_must_have_the_right_price(self):
-        old = sig.fetch
+        old, page = sig.fetch, sig.onvista_page
         try:
+            sig.onvista_page = lambda q: {}
             sig.fetch = lambda s, a, b: {"meta": {"currency": "EUR", "regularMarketPrice": 360.0}}
             self.assertEqual(sig.german_ticker("ALV.DE", "Allianz", 1.0), "ALV")
             self.assertEqual(sig.german_ticker("TSLA", "Tesla, Inc.", 355.0), "TL0")
@@ -145,7 +146,38 @@ class German(unittest.TestCase):
             sig.gettex(row)
             self.assertTrue(row["tradingview"].endswith("=GETTEX%3ATL0"))
         finally:
-            sig.fetch = old
+            sig.fetch, sig.onvista_page = old, page
+
+    def quote(self, symbol="1RH", home="6098", ask=97.4):
+        return {"instrument": {"symbol": symbol, "homeSymbol": home, "isin": "JP1"}, "quoteList": {"list": [
+            {"market": {"name": "Xetra"}, "isoCurrency": "EUR"},
+            {"market": {"name": "gettex"}, "isoCurrency": "EUR", "bid": 96.4, "ask": ask, "datetimeAsk": "1970-01-02T00:00:00.000+00:00"}]}}
+
+    def test_onvista_must_be_the_same_company(self):
+        old = sig.onvista_page
+        try:
+            sig.onvista_page = lambda q: self.quote()
+            self.assertEqual(sig.onvista_quote("6098.T", "1RH", 96.7)["time"], 86400)
+            self.assertEqual(sig.onvista_quote("6098.T", None, 96.7)["code"], "1RH")
+            self.assertIsNone(sig.onvista_quote("AMZN", "AMZ", 96.7))
+            self.assertIsNone(sig.onvista_quote("6098.T", "1RH", 60.0))
+            sig.onvista_page = lambda q: {}
+            self.assertIsNone(sig.onvista_quote("6098.T", "1RH", 96.7))
+        finally:
+            sig.onvista_page = old
+
+    def test_the_newer_price_wins(self):
+        s = {"rule": "low", "quote_age_min": 300, "entry_eur": 96.7, "limit_eur": 98.1, "stop_eur": 86.5, "expected_pct": 3.4, "chased": False}
+        q = {"bid": 96.4, "ask": 97.4, "time": 86400}
+        a, b, c = dict(s), dict(s, quote_age_min=1), dict(s)
+        sig.use_gettex_price(a, dict(q), 86400 + 600)
+        self.assertTrue(a["gettex"]["live"] and a["gettex"]["used"] and not a["chased"])
+        self.assertAlmostEqual(a["expected_pct"], 2.36, 2)
+        sig.use_gettex_price(b, dict(q), 86400 + 7200)
+        self.assertFalse(b["gettex"]["live"] or b["gettex"]["used"])
+        self.assertEqual(b["expected_pct"], 3.4)
+        sig.use_gettex_price(c, dict(q, ask=99.0), 86400 + 600)
+        self.assertTrue(c["chased"])
 
 
 class Report(unittest.TestCase):
@@ -174,6 +206,11 @@ class Report(unittest.TestCase):
         self.assertNotIn("$", md)
         self.assertEqual([rep.number(x, "es") for x in (1234.56, 9.876, 0.5)], ["1.234,6", "9,88", "0,50"])
         self.assertNotIn("<b>A & Co</b>", page)
+        self.assertIn("sin datos, precio de Yahoo", md)
+        gx = {"bid": 80.0, "ask": 81.0, "time": 1798710000, "live": True, "used": True}
+        md = rep.markdown(dict(r, swing=[self.row(gettex=gx, chased=True)]), "es")
+        self.assertIn("| 81,0 \u20ac | 81,0 / 80,0 \u20ac (10:40) |", md)
+        self.assertIn("Fuera de precio", md)
         self.assertEqual(page.count("<svg"), 2)
         self.assertEqual(rep.markdown({"swing": [], "intraday": []}, "en"), "No setups now.")
 
