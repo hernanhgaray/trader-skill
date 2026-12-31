@@ -79,14 +79,23 @@ class Euro(unittest.TestCase):
             def fake(symbol, span, interval):
                 if symbol == "EURKRW=X":
                     raise RuntimeError("no data")
-                return {"meta": {"regularMarketPrice": 0.85}}
+                return {"meta": {"regularMarketPrice": 0.85}, "timestamp": [82800], "indicators": {"quote": [{"close": [0.8]}]}}
             sig.fetch = fake
-            r = sig.eur_rates(["GBp", "EUR", "KRW", None])
+            r, past = sig.eur_rates(["GBp", "EUR", "KRW", None])
         finally:
             sig.fetch = old
         self.assertAlmostEqual(r["GBp"], 85.0)
+        self.assertEqual(past["GBp"], [("1970-01-02", 80.0)])
         self.assertEqual(r["EUR"], 1.0)
         self.assertNotIn("KRW", r)
+
+
+class Euros(unittest.TestCase):
+    def test_past_closes_use_the_rate_of_their_day(self):
+        past = [("2026-10-13", 1.1), ("2026-10-15", 1.25)]
+        closes = [["2026-10-13", 110.0], ["2026-10-14", 220.0], ["2026-10-15", 125.0], ["2026-10-16", 100.0]]
+        got = [c for _, c in sig.closes_in_eur(closes, 1.0, past)]
+        self.assertEqual(got, [100.0, 200.0, 100.0, 100.0])
 
 
 class German(unittest.TestCase):
