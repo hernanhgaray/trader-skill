@@ -17,7 +17,12 @@ The other 40% checks it, and every run repeats both on the latest 60 days.
   yesterday  stop orders at the high and the low of the day before
   bollinger  limit order at the band, on the side of the EMA 200
   range30    stop orders at both ends of the first 30 minutes
-  (the fifth, back to the VWAP, lost everywhere and is not here)
+  noise      NASDAQ only, tested on 1-minute bars from 2016 to 2026: every half
+             hour, buy when the price is above its usual distance from the open
+             (1.5 times the 14-day average at that hour), sell short when it is
+             below; only when days are wide; out at the open price, at the
+             target or at the close
+  (another one, back to the VWAP, lost everywhere and is not here)
 
 A market whose rule loses in either part is marked "do not trade". The best of
 35 tries on 60 days can win by luck, so a pass means "on trial". Read only.
@@ -40,13 +45,18 @@ LS = ("Lang & Schwarz Indikation", "LS Exchange Indikation")
 # onvista page, names of its real-time market, Yahoo bars, their delay in bars, zone, open and close in minutes,
 # cost of a round trip, rule, (stop in ATR, target in stops, most bars held)
 MARKETS = {
-    "NASDAQ": ("index", "NASDAQ-100", ("UBS Indikation",), "QQQ", 1, NY, 570, 960, 1.0e-4, "bollinger", (1.5, 2, 24)),
+    "NASDAQ": ("index", "NASDAQ-100", ("UBS Indikation",), "QQQ", 1, NY, 570, 960, 2.0e-4, "noise", None),
     "SP500": ("index", "S-P-500-Index-4359526", ("UBS Indikation",), "SPY", 1, NY, 570, 960, 2.0e-4, "range30", (1.5, 2, 24)),
     "DAX": ("index", "DAX-Index-20735", ("UBS Indikation", LS[0]), "^GDAXI", 3, DE, 540, 1050, 1.0e-4, "yesterday", (2, 1, 24)),
     "GOLD": ("rohstoffe", "Goldpreis-1472977", LS, "GLD", 1, NY, 570, 960, 1.5e-4, "ema20", (2, 1.5, 24)),
     "SILVER": ("rohstoffe", "Silberpreis-1431157", LS, "SLV", 1, NY, 570, 960, 7e-4, "bollinger", (3, 1, 24)),
     "BRENT": ("rohstoffe", "Oelpreis-Brent-5389904", LS, "BNO", 1, NY, 570, 960, 4e-4, "range30", (3, 1, 24)),
 }
+# band in average moves, days of the average, smallest average day range, target in average day ranges, minutes a signal lives
+NOISE = (1.5, 14, 0.0114, 0.75, 10)
+# chosen on 2016 to 2021 (first part) and checked on 2022 to 2026-11-25; on 2005 to 2015, another feed, it made 0.039%
+NOISE_BACK = {"trades": 615, "win_pct": 56.4, "avg_pct": 0.121, "parts_avg_pct": [0.140, 0.107], "tradable": True}
+MADRID = ZoneInfo("Europe/Madrid")
 EURO = (".DE", ".PA", ".AS", ".MI", ".MC", ".BR")
 STOCK_RULE, STOCK_COST = ("range30", (3, 1, 24)), 8e-4
 # one stock has too few trades to judge the rule, so this is the pool of 60 large US and German stocks, 60 days to 2026-12-31
@@ -55,13 +65,15 @@ STOCK_BACK = {"trades": 1961, "win_pct": 47.7, "avg_pct": -0.023, "parts_avg_pct
 TEXT = {
     "en": {"head": ["Asset", "Rule", "Now (real time)", "Signal", "Entry", "Sell with a gain", "Sell with a loss", "Wins", "Average", "Verdict"],
            "ema20": "Pullback to the EMA 20", "yesterday": "Break of yesterday's high or low", "bollinger": "Bollinger band with the trend",
-           "range30": "Break of the first 30 minutes", "ago": "%s (%d s ago)", 1: "Buy (long)", -1: "Sell (short)", "now": "now", "limit": "if it falls to", "limit-1": "if it rises to",
+           "range30": "Break of the first 30 minutes", "noise": "Noise area", "check": "if at {at} it is above", "check-1": "if at {at} it is below",
+           "ago": "%s (%d s ago)", 1: "Buy (long)", -1: "Sell (short)", "now": "now", "limit": "if it falls to", "limit-1": "if it rises to",
            "stop": "if it breaks above", "stop-1": "if it breaks below", "ok": "On trial: won in both parts",
            "no": "Do not trade: lost in the check", "none": "No signal", "out": "Discarded"},
     "es": {"head": ["Activo", "Estrategia", "Precio ahora (tiempo real)", "Señal", "Entrada", "Salida con ganancia", "Salida con pérdida", "Aciertos",
                     "Resultado medio", "Veredicto"],
            "ema20": "Retroceso a la EMA 20", "yesterday": "Ruptura del máximo o mínimo de ayer",
            "bollinger": "Banda de Bollinger a favor de la tendencia", "range30": "Ruptura de los primeros 30 minutos",
+           "noise": "Zona de ruido", "check": "si a las {at} está por encima de", "check-1": "si a las {at} está por debajo de",
            "ago": "%s (hace %d s)", 1: "Comprar (long)", -1: "Vender (short)", "now": "ahora a", "limit": "si baja a", "limit-1": "si sube a",
            "stop": "si supera", "stop-1": "si pierde", "ok": "En prueba: ganó en las dos partes",
            "no": "No operar: perdió en la comprobación", "none": "Sin señal", "out": "Descartado"},
@@ -69,6 +81,7 @@ TEXT = {
 WHY = {
     "es": {"no real-time price": "onvista no tiene precio en tiempo real ahora", "bars too old": "las velas llegan con demasiado atraso",
            "outside its hours": "fuera de su horario", "no setup": "ninguna condición se cumple ahora",
+           "calm market": "el mercado se mueve poco", "signal passed": "la señal de hoy ya pasó, no entrar tarde",
            "prices do not match": "los precios de las dos fuentes no coinciden", "no bars": "no hay velas", "unknown hours": "no conozco el horario de esa bolsa"},
     "en": {},
 }
@@ -121,6 +134,44 @@ def orders(rows, x, rule, i, j, price):
     if hi is None:
         return []
     return [(1, "stop", hi)] * (price < hi) + [(-1, "stop", lo)] * (price > lo)
+
+
+def noise_plan(rows, zone, start, end, now):
+    """What the noise rule says now, in bar prices: a reason, or the orders with stop, target and check time."""
+    band, days, wide, reach, alive = NOISE
+    at, by_day = dt.datetime.fromtimestamp(now, zone), {}
+    for row in rows:
+        when = dt.datetime.fromtimestamp(row[0], zone)
+        minute = when.hour * 60 + when.minute - start
+        if 0 <= minute < end - start and row[0] + BAR <= now:
+            by_day.setdefault(when.date(), {})[minute + BAR // 60] = row  # keyed by the minute the bar closes
+    today = by_day.pop(at.date(), {})
+    full = [by_day[d] for d in sorted(by_day) if len(by_day[d]) >= 74][-days:]  # short days have no usual distance
+    if len(full) < days or BAR // 60 not in today:
+        return "bars too old", []
+    wideness = sum((max(b[2] for b in s.values()) - min(b[3] for b in s.values())) / s[min(s)][1] for s in full) / days
+    if wideness <= wide:
+        return "calm market", []
+    first, before = today[BAR // 60][1], by_day[max(by_day)]
+    before, passed = before[max(before)][4], at.hour * 60 + at.minute - start
+    for check in range(30, 361, 30):
+        usual = [abs(s[check][4] / s[min(s)][1] - 1) for s in full if check in s]
+        move = band * sum(usual) / len(usual)
+        levels = {1: max(first, before) * (1 + move), -1: min(first, before) * (1 - move)}
+        if passed >= check:
+            if check not in today:
+                return "bars too old", []
+            close = today[check][4]
+            side = 1 if close > levels[1] else -1 if close < levels[-1] else 0
+            if side and passed - check > alive:
+                return "signal passed", []
+            if not side:
+                continue
+            levels = {side: None}
+        clock = dt.datetime.combine(at.date(), dt.time(), zone) + dt.timedelta(minutes=start + check)
+        return None, [{"side": s, "level": v, "stop": first, "reach": reach * wideness * first,
+                       "at": clock.astimezone(MADRID).strftime("%H:%M")} for s, v in levels.items()]
+    return "no setup", []
 
 
 def trade(rows, x, i, found, atr, exits, cost):
@@ -218,7 +269,7 @@ def look(name, now=None):
         return dict(out, why="no bars")
     x = features(rows, zone, start, end)
     if known:
-        out["backtest"] = judge(backtest(rows, x, rule, exits, cost, lag), sorted({d for d, i in zip(x["day"], x["in"]) if i}))
+        out["backtest"] = NOISE_BACK if rule == "noise" else judge(backtest(rows, x, rule, exits, cost, lag), sorted({d for d, i in zip(x["day"], x["in"]) if i}))
         quote = live_quote(sig.onvista_live(page, kind), names, now or time.time())
         ratio = 1.0 if symbol[0] == "^" else quote and scale(rows, quote)
     else:
@@ -234,13 +285,22 @@ def look(name, now=None):
     clock, i = now or time.time(), len(rows) - 1
     out.update(bid=quote["bid"], ask=quote["ask"], quote_age_s=round(clock - quote["time"]))
     at = dt.datetime.fromtimestamp(clock, zone)
-    if at.weekday() > 4 or not start + 5 <= at.hour * 60 + at.minute < end - 45:
+    if at.weekday() > 4 or not start + 5 <= at.hour * 60 + at.minute < end - (20 if rule == "noise" else 45):
         return dict(out, why="outside its hours")
     if clock - rows[i][0] - BAR > LATE_BAR or x["day"][i] != at.date() or not x["in"][i]:
         return dict(out, why="bars too old")
     mid = (quote["bid"] + quote["ask"]) / 2
     if not ratio or abs(rows[i][4] * ratio / mid - 1) > 0.01:
         return dict(out, why="prices do not match")
+    if rule == "noise":
+        why, plan = noise_plan(rows, zone, start, end, clock)
+        for o in plan:
+            side, stop = o["side"], o["stop"] * ratio
+            entry = o["level"] * ratio if o["level"] else quote["ask"] if side > 0 else quote["bid"]
+            if (entry - stop) * side > 0:
+                out.setdefault("orders", []).append({"side": side, "kind": "check" if o["level"] else "now", "at": o["at"], "entry": entry,
+                                                     "stop": stop, "target": entry + side * o["reach"] * ratio, "hold": "until the close"})
+        return out if out.get("orders") else dict(out, why=why or "no setup")
     price, risk = mid / ratio, exits[0] * x["atr"][i] * ratio
     out["orders"] = []
     for side, kind, level in orders(rows, x, rule, i, i, price):
@@ -269,7 +329,7 @@ def table(found, lang):
         name = "%s (%s)" % (r["name"], r["asset"]) if "name" in r else r["asset"]
         for o in r.get("orders") or []:
             pct = lambda v: "%s (%s%%)" % (number(v, lang), number(100 * o["side"] * (v / o["entry"] - 1), lang, True))
-            how = t.get(o["kind"] + ("-1" if o["side"] < 0 else ""), t[o["kind"]])
+            how = t.get(o["kind"] + ("-1" if o["side"] < 0 else ""), t[o["kind"]]).format(at=o.get("at", ""))
             out.append("| " + " | ".join([name, rule, now, t[o["side"]], how + " " + number(o["entry"], lang), pct(o["target"]), pct(o["stop"])]
                                          + stats + [verdict]) + " |")
         if not r.get("orders"):

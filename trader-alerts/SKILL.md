@@ -102,7 +102,9 @@ python3 "${CLAUDE_SKILL_DIR}/scalp.py" DAX NVDA SAP.DE       # some of them, or 
 Long and short orders with entry, gain exit and loss exit. The price is the
 real-time onvista one or the asset is discarded; the levels come from Yahoo
 five-minute bars. An order lives 30 minutes and a trade at most two hours,
-never overnight. "Do not trade" means the rule lost in the check: say so, and
+never overnight. NASDAQ uses the noise area rule, tested on 2016 to 2026: it
+checks every half hour from 10:00 New York, so run it a few minutes before to get
+both levels and just after to confirm. "Do not trade" means the rule lost in the check: say so, and
 never present that row as a recommendation. "On trial" is the best of 35 tries
 on 60 days, which luck alone can give: paper trade it first. Run it only when
 asked, and again before acting, because a signal ages in minutes.

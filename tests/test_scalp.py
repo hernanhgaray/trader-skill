@@ -72,6 +72,43 @@ class Rules(unittest.TestCase):
         self.assertEqual(sc.judge([], days)["trades"], 0)
 
 
+class Noise(unittest.TestCase):
+    """Fifteen days from open 100 to close 101 with a range of 2, then today."""
+
+    def rows(self, today):
+        out, d = [], dt.datetime(2026, 11, 2, 9, 30, tzinfo=NY)
+        for n in range(21):
+            day = d + dt.timedelta(n)
+            if day.weekday() < 5:
+                out += [[day.timestamp() + 300 * k, 100.0, 101.5, 99.5, 101.0 if k else 100.0] for k in range(78)]
+        self.day = dt.datetime(2026, 11, 23, 9, 30, tzinfo=NY).timestamp()
+        return out + [[self.day + 300 * k, 101.0, max(101.0, c), min(101.0, c), c] for k, c in enumerate(today)]
+
+    def plan(self, today, minutes):
+        rows = self.rows(today)
+        return sc.noise_plan(rows, NY, 570, 960, self.day + 60 * minutes)
+
+    def test_levels_of_the_next_check_in_madrid_time(self):
+        why, plan = self.plan([101.0] * 3, 16)
+        self.assertIsNone(why)
+        self.assertEqual([(o["side"], o["at"]) for o in plan], [(1, "16:00"), (-1, "16:00")])
+        self.assertAlmostEqual(plan[0]["level"], 101 * 1.015)
+        self.assertAlmostEqual(plan[1]["level"], 101 * 0.985)
+        self.assertEqual(plan[0]["stop"], 101.0)
+        self.assertAlmostEqual(plan[0]["reach"], 0.75 * 0.02 * 101)
+
+    def test_breakout_is_a_signal_for_ten_minutes_only(self):
+        why, plan = self.plan([101.0] * 5 + [98.0], 31)
+        self.assertEqual((why, [(o["side"], o["level"]) for o in plan]), (None, [(-1, None)]))
+        self.assertEqual(self.plan([101.0] * 5 + [98.0] * 4, 45), ("signal passed", []))
+
+    def test_no_plan_without_data_or_movement(self):
+        self.assertEqual(self.plan([], 10), ("bars too old", []))
+        self.assertEqual(self.plan([101.0] * 5, 31), ("bars too old", []))
+        rows = [[a, b, 100.4, 99.9, 100.0] for a, b, *_ in self.rows([100.0] * 3)]
+        self.assertEqual(sc.noise_plan(rows, NY, 570, 960, self.day + 960), ("calm market", []))
+
+
 class Live(unittest.TestCase):
     def setUp(self):
         self.rows = flat_days(6)[:78 * 5 + 12]
