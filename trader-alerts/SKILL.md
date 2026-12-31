@@ -71,14 +71,17 @@ python3 "${CLAUDE_SKILL_DIR}/signals.py" --symbols ALV.DE,AAPL,GC=F     # or --s
 python3 "${CLAUDE_SKILL_DIR}/report.py" signals.json --html report.html   # mini charts, --lang en or es
 ```
 
-Read only. It scans Yahoo symbols for one swing rule (a short dip in an
-uptrend: target 2 ATR, stop 3 ATR, 20 days at most) and one intraday rule (a
-break of the first 30 minutes). Each run backtests both on that same list,
-after costs. `--top` keeps only setups that can still be entered, `--live`
+Read only. It scans Yahoo symbols for two swing rules and one intraday rule (a
+break of the first 30 minutes). The market picks the swing rule: `low` buys a
+bounce near the 60-day low while the index is under its 200-day average,
+`strong` buys a short dip in the strongest 20% of the list while it is above.
+Both sell near the 60-day high or 2.5 ATR under the low, after 60 days at most.
+`strong` ranks the list, so it needs over 50 symbols. Each run backtests the
+rules on that same list, after costs. `--top` keeps only setups that can still be entered, `--live`
 adds setups from today's unfinished bar, `--json` adds prices in euros.
 
-- Compare `dip` with `any_day`, the same trade bought on any uptrend day. If
-  they are close, the exits make the win rate, not the signal: say so.
+- Compare `low` with `any_low` and `strong` with `any_strong`, the same trade
+  bought on any day. If they are close, the signal adds little: say so.
 - Always show the win rate next to the average trade: a rule can win 6 times
   in 10 and still lose money.
 - When a rule says NOT TRADABLE, say so first. Never present it as a buy.
