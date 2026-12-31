@@ -95,7 +95,7 @@ expected result drops by the wider spread. Without a match the Yahoo price stays
 ## Scalping on request
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/scalp.py" --lang es             # NASDAQ, SP500, DAX, GOLD, SILVER, BRENT
+python3 "${CLAUDE_SKILL_DIR}/scalp.py" --lang es             # NASDAQ, SP500, DAX, DAX-AM, GOLD, SILVER, BRENT
 python3 "${CLAUDE_SKILL_DIR}/scalp.py" DAX NVDA SAP.DE       # some of them, or any stock; --json
 ```
 
@@ -108,7 +108,9 @@ uses the noise area rule, tested on 2016 to 2026: it checks every half hour from
 to confirm. GOLD and SILVER sell short after a big gap down, tested on 2006 to
 2026: only from 9:35 to 9:45 New York, about 20 and 12 days a year.
 DAX buys at 15:35 German time when the day is up by more than a usual daily
-change and leaves by 17:30, tested on 2005 to 2026, about 29 days a year. "Do not trade" means the rule lost in the check: say so, and
+change and leaves by 17:30, tested on 2005 to 2026, about 29 days a year.
+DAX-AM trades the DAX both ways: checks every half hour from 9:30 to 12:00
+German time, holds until 21:55, tested on 2007 to 2026, about 40 days a year. "Do not trade" means the rule lost in the check: say so, and
 never present that row as a recommendation. "On trial" is the best of
 many tries, which luck alone can give: paper trade it first. Run it only when
 asked, and again before acting, because a signal ages in minutes.
@@ -116,7 +118,7 @@ asked, and again before acting, because a signal ages in minutes.
 For "watch it for an hour or two", run it in the background and relay each line:
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/scalp.py" --watch 120 --lang es    # NASDAQ, GOLD, SILVER and DAX, one pass a minute
+python3 "${CLAUDE_SKILL_DIR}/scalp.py" --watch 120 --lang es    # NASDAQ, GOLD, SILVER, DAX and DAX-AM, one pass a minute
 ```
 
 It says when to get ready, when to enter and when to leave, and stays quiet

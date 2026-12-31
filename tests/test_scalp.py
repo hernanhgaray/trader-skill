@@ -185,6 +185,48 @@ class Strong(unittest.TestCase):
         self.assertEqual(sc.step(s, found, now + 115 * 60), [])
 
 
+class Morning(unittest.TestCase):
+    """Quiet year with a wide last month; every day opens at 100 and is 1% away all morning."""
+    DAY = dt.datetime(2026, 12, 1, 9, 0, tzinfo=sc.DE)
+
+    def plan(self, price, minutes, today=(100.0,), wide=3.0, evening=100.0, hour=22):
+        rows, daily = [], []
+        for n in range(500, 0, -1):
+            d = self.DAY - dt.timedelta(n)
+            if d.weekday() < 5:
+                daily.append([d.timestamp(), 100.0, 100.0 + (wide if n < 30 else 1.0), 100.0, 100.0])
+                if n < 40:
+                    rows += [[d.timestamp() + 300 * k, 100.0, 101, 99, 101.0] for k in range(102)]
+        rows += [[self.DAY.timestamp() + 300 * k, 100.0, c, c, c] for k, c in enumerate(today)]
+        at = dt.datetime(2026, 11, 30, hour - 1, 59, 59, tzinfo=sc.DE).isoformat()
+        page = {"quoteList": {"list": [{"previousLast": 90, "datetimePreviousLast": "2026-11-30T16:50:00+00:00"},
+                                       {"previousLast": evening, "datetimePreviousLast": at}]}}
+        return sc.morning_plan(rows, daily, page, sc.DE, 540, self.DAY.timestamp() + 60 * minutes, price)
+
+    def test_levels_before_the_first_check(self):
+        why, (up, down) = self.plan(100.0, 25, evening=100.4)
+        self.assertEqual((why, up["at"], up["side"], down["side"]), (None, "09:30", 1, -1))
+        self.assertAlmostEqual(up["level"], 100.4 * 1.015)
+        self.assertAlmostEqual(down["level"], 100 * 0.985)
+        self.assertAlmostEqual(up["risk"], 3.0)
+        self.assertAlmostEqual(up["reach"], 9.0)
+
+    def test_enters_at_the_check_with_the_live_price(self):
+        self.assertEqual([(o["side"], o["level"]) for o in self.plan(102.0, 31)[1]], [(1, None)])
+        self.assertEqual([(o["side"], o["level"]) for o in self.plan(98.0, 61)[1]], [(-1, None)])
+        self.assertEqual({o["at"] for o in self.plan(100.0, 31)[1]}, {"10:00"})
+
+    def test_a_check_gone_is_read_from_the_bars(self):
+        self.assertEqual(self.plan(103.0, 50, [100.0] * 5 + [102.0]), ("signal passed", []))
+        self.assertEqual(self.plan(103.0, 40)[1][0]["at"], "10:00")  # its bar is not here yet
+
+    def test_reasons_to_stay_out(self):
+        self.assertEqual(self.plan(102.0, 31, wide=0.9), ("calm market", []))
+        self.assertEqual(self.plan(102.0, 31, hour=18), ("no evening price", []))
+        self.assertEqual(self.plan(102.0, 31, today=()), ("bars too old", []))
+        self.assertEqual(self.plan(100.0, 200, [100.0] * 38), ("no setup", []))
+
+
 class Watch(unittest.TestCase):
     T = dt.datetime(2026, 11, 23, 11, 0, tzinfo=NY).timestamp()
 

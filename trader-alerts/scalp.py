@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scalping orders, long and short, with their backtest (trader-alerts).
 
-    python3 scalp.py                          # the six markets
+    python3 scalp.py                          # every market below
     python3 scalp.py DAX NVDA SAP.DE          # some of them, or any stock
     python3 scalp.py --lang es --json
     python3 scalp.py --watch 120 --lang es    # one pass a minute; prints only what changes
@@ -33,6 +33,11 @@ tests its rule again on the latest 60 days.
              more than a usual daily change (20 days) and above its 50-day
              average; stop and target at one usual change, or out at 17:30.
              Selling short on weak days did not hold and is not here.
+  morning    DAX-AM, tested from 2007 to 2026: the noise idea on the DAX, every
+             half hour from 9:30 to 12:00 German time, only when its days are
+             wider than their one-year median; stop at one usual range, target
+             at three, or out at 21:55. It needs the price of 22:00 the evening
+             before: with the 17:30 close the gain halves.
 
 A market whose rule loses in either part is marked "do not trade". The rules
 are the best of many tries, so a pass means "on trial". Read only.
@@ -58,6 +63,7 @@ MARKETS = {
     "NASDAQ": ("index", "NASDAQ-100", ("UBS Indikation",), "QQQ", 1, NY, 570, 960, 2.0e-4, "noise", None),
     "SP500": ("index", "S-P-500-Index-4359526", ("UBS Indikation",), "SPY", 1, NY, 570, 960, 2.0e-4, "range30", (1.5, 2, 24)),
     "DAX": ("index", "DAX-Index-20735", ("UBS Indikation", LS[0]), "^GDAXI", 3, DE, 540, 1050, 1.0e-4, "strong", None),
+    "DAX-AM": ("index", "DAX-Index-20735", ("UBS Indikation", LS[0]), "^GDAXI", 3, DE, 540, 1050, 1.0e-4, "morning", None),
     "GOLD": ("rohstoffe", "Goldpreis-1472977", LS, "GLD", 1, NY, 570, 960, 1.5e-4, "gap", None),
     "SILVER": ("rohstoffe", "Silberpreis-1431157", LS, "SLV", 1, NY, 570, 960, 5e-4, "gap", None),
     "BRENT": ("rohstoffe", "Oelpreis-Brent-5389904", LS, "BNO", 1, NY, 570, 960, 4e-4, "range30", (3, 1, 24)),
@@ -68,7 +74,9 @@ NOISE = (1.5, 14, 0.0114, 0.75, 10)
 # smallest gap, stop and target in usual day ranges, days of that average, minutes a signal lives
 GAP = (1.0, 1.5, 1.5, 20, 15)
 # minute of the check, least rise and exits in usual daily changes, days of that change, days of the average, minutes a signal lives
-STRONG = (935, 1.0, 1.0, 20, 50, 10)
+STRONG = (935, 1.0, 1.0, 20, 50, 5)
+# band in average moves, days of the averages, days of the median range, stop and target in usual ranges, last check, minutes a signal lives
+MORNING = (1.5, 14, 250, 1.0, 3.0, 180, 3)
 BACK = {
     "NASDAQ": {"trades": 615, "win_pct": 56.4, "avg_pct": 0.121, "parts_avg_pct": [0.140, 0.107], "tradable": True},
     # chosen on 2006 to 2014, checked on 2015 to 2026
@@ -76,10 +84,12 @@ BACK = {
     "SILVER": {"trades": 242, "win_pct": 52.5, "avg_pct": 0.214, "parts_avg_pct": [0.181, 0.235], "tradable": True},
     # 2005 to 2014 and 2015 to 2026
     "DAX": {"trades": 596, "win_pct": 56.0, "avg_pct": 0.056, "parts_avg_pct": [0.062, 0.052], "tradable": True},
+    # 2007 to 2014 and 2015 to 2026
+    "DAX-AM": {"trades": 789, "win_pct": 54.0, "avg_pct": 0.140, "parts_avg_pct": [0.216, 0.083], "tradable": True},
     # WTI, for want of long Brent bars: 2005 to 2014 and 2015 to 2020
     "BRENT": {"trades": 2950, "win_pct": 49.0, "avg_pct": -0.010, "parts_avg_pct": [-0.002, -0.027], "tradable": False},
 }
-WATCHED = ("NASDAQ", "GOLD", "SILVER", "DAX")  # the ones whose rule won in both parts
+WATCHED = ("NASDAQ", "GOLD", "SILVER", "DAX", "DAX-AM")  # the ones whose rule won in both parts
 MADRID = ZoneInfo("Europe/Madrid")
 EURO = (".DE", ".PA", ".AS", ".MI", ".MC", ".BR")
 STOCK_RULE, STOCK_COST = ("range30", (3, 1, 24)), 8e-4
@@ -89,7 +99,7 @@ STOCK_BACK = {"trades": 1961, "win_pct": 47.7, "avg_pct": -0.023, "parts_avg_pct
 TEXT = {
     "en": {"head": ["Asset", "Rule", "Now (real time)", "Signal", "Entry", "Sell with a gain", "Sell with a loss", "Wins", "Average", "Verdict"],
            "ema20": "Pullback to the EMA 20", "yesterday": "Break of yesterday's high or low", "bollinger": "Bollinger band with the trend",
-           "range30": "Break of the first 30 minutes", "noise": "Noise area", "gap": "Short after a big gap down", "strong": "Buy a strong day", "check": "if at {at} it is above", "check-1": "if at {at} it is below",
+           "range30": "Break of the first 30 minutes", "noise": "Noise area", "gap": "Short after a big gap down", "strong": "Buy a strong day", "morning": "Morning noise area", "check": "if at {at} it is above", "check-1": "if at {at} it is below",
            "ago": "%s (%d s ago)", 1: "Buy (long)", -1: "Sell (short)", "now": "now", "limit": "if it falls to", "limit-1": "if it rises to",
            "stop": "if it breaks above", "stop-1": "if it breaks below", "ok": "On trial: won in both parts",
            "no": "Do not trade: lost in the check", "none": "No signal", "out": "Discarded", "enter": "ENTER NOW", "wait": "Get ready:", "target": "reached the gain exit at", "stopped": "hit the loss exit at",
@@ -99,7 +109,7 @@ TEXT = {
                     "Resultado medio", "Veredicto"],
            "ema20": "Retroceso a la EMA 20", "yesterday": "Ruptura del máximo o mínimo de ayer",
            "bollinger": "Banda de Bollinger a favor de la tendencia", "range30": "Ruptura de los primeros 30 minutos",
-           "noise": "Zona de ruido", "gap": "Vender tras un hueco grande a la baja", "strong": "Comprar en día muy fuerte", "check": "si a las {at} está por encima de", "check-1": "si a las {at} está por debajo de",
+           "noise": "Zona de ruido", "gap": "Vender tras un hueco grande a la baja", "strong": "Comprar en día muy fuerte", "morning": "Zona de ruido de la mañana", "check": "si a las {at} está por encima de", "check-1": "si a las {at} está por debajo de",
            "ago": "%s (hace %d s)", 1: "Comprar (long)", -1: "Vender (short)", "now": "ahora a", "limit": "si baja a", "limit-1": "si sube a",
            "stop": "si supera", "stop-1": "si pierde", "ok": "En prueba: ganó en las dos partes",
            "no": "No operar: perdió en la comprobación", "none": "Sin señal", "out": "Descartado", "enter": "ENTRAR AHORA", "wait": "Preparar:", "target": "llegó a la salida con ganancia en",
@@ -109,7 +119,7 @@ TEXT = {
 WHY = {
     "es": {"no real-time price": "onvista no tiene precio en tiempo real ahora", "bars too old": "las velas llegan con demasiado atraso",
            "outside its hours": "fuera de su horario", "no setup": "ninguna condición se cumple ahora",
-           "calm market": "el mercado se mueve poco", "no gap": "no abrió con un hueco grande a la baja", "not strong": "el día no viene muy fuerte", "signal passed": "la señal de hoy ya pasó, no entrar tarde",
+           "calm market": "el mercado se mueve poco", "no gap": "no abrió con un hueco grande a la baja", "not strong": "el día no viene muy fuerte", "no evening price": "falta el precio de las 22:00 de ayer", "signal passed": "la señal de hoy ya pasó, no entrar tarde",
            "prices do not match": "los precios de las dos fuentes no coinciden", "no bars": "no hay velas", "unknown hours": "no conozco el horario de esa bolsa"},
     "en": {},
 }
@@ -248,6 +258,55 @@ def strong_plan(rows, zone, now, price):
     midnight = dt.datetime.combine(at.date(), dt.time(), zone)
     return None, [{"side": 1, "level": None if minute >= check else level, "risk": reach * usual,
                    "at": (midnight + dt.timedelta(minutes=check)).astimezone(MADRID).strftime("%H:%M")}]
+
+
+def evening_price(page, day):
+    """Price of 22:00 German time on the evening of that day or later, from any market that stops then."""
+    for q in (page.get("quoteList") or {}).get("list") or []:
+        if q.get("previousLast") and q.get("datetimePreviousLast"):
+            at = dt.datetime.fromtimestamp(stamp(q["datetimePreviousLast"]), DE)
+            if at.date() >= day and 1310 <= at.hour * 60 + at.minute <= 1325:
+                return q["previousLast"]
+    return None
+
+
+def morning_plan(rows, daily, page, zone, start, now, price):
+    """The morning rule: a reason, or the orders. Checks already gone are read from the bars, which come 15 minutes late."""
+    band, days, long, stop, target, last, alive = MORNING
+    at, by_day = dt.datetime.fromtimestamp(now, zone), {}
+    for row in rows:
+        when = dt.datetime.fromtimestamp(row[0], zone)
+        by_day.setdefault(when.date(), {})[when.hour * 60 + when.minute - start + BAR // 60] = row
+    today = by_day.pop(at.date(), {})
+    full = [by_day[d] for d in sorted(by_day) if BAR // 60 in by_day[d] and last in by_day[d]][-days:]
+    ranges = [(r[2] - r[3]) / r[1] for r in daily if dt.datetime.fromtimestamp(r[0], zone).date() < at.date()]
+    if BAR // 60 not in today or len(full) < days or len(ranges) < days + long:
+        return "bars too old", []
+    usual = sum(ranges[-days:]) / days
+    past = sorted(sum(ranges[j - days:j]) / days for j in range(len(ranges) - long, len(ranges)))
+    if usual <= (past[long // 2 - 1] + past[long // 2]) / 2:
+        return "calm market", []
+    evening = evening_price(page, max(by_day))
+    if not evening:
+        return "no evening price", []
+    first, passed = today[BAR // 60][1], at.hour * 60 + at.minute - start
+    midnight = dt.datetime.combine(at.date(), dt.time(), zone)
+    for check in range(30, last + 1, 30):
+        move = band * sum(abs(s[check][4] / s[BAR // 60][1] - 1) for s in full if check in s) / sum(check in s for s in full)
+        levels = {1: max(first, evening) * (1 + move), -1: min(first, evening) * (1 - move)}
+        if passed >= check:
+            live = passed - check <= alive
+            close = price if live else today[check][4] if check in today else None
+            side = 0 if close is None else 1 if close > levels[1] else -1 if close < levels[-1] else 0
+            if side and not live:
+                return "signal passed", []
+            if not side:
+                continue
+            levels = {side: None}
+        clock = midnight + dt.timedelta(minutes=start + check)
+        return None, [{"side": s, "level": v, "risk": stop * usual * first, "reach": target * usual * first,
+                       "at": clock.astimezone(MADRID).strftime("%H:%M")} for s, v in levels.items()]
+    return "no setup", []
 
 
 def trade(rows, x, i, found, atr, exits, cost):
@@ -408,6 +467,18 @@ def look(name, now=None, memory=None):
                 out.setdefault("orders", []).append({"side": side, "kind": "check" if o["level"] else "now", "at": o["at"], "entry": entry,
                                                      "stop": stop, "target": entry + side * o["reach"] * ratio, "hold": "until the close"})
         return out if out.get("orders") else dict(out, why=why or "no setup")
+    if rule == "morning":
+        if "daily" not in memory:
+            memory["daily"] = sig.bars(sig.fetch(symbol, "2y", "1d"))
+        why, plan = morning_plan(rows, memory["daily"], prices, zone, start, clock, mid)
+        close = dt.datetime.combine(at.date(), dt.time(21, 55), zone).timestamp()
+        for o in plan:
+            side = o["side"]
+            entry = o["level"] or (quote["ask"] if side > 0 else quote["bid"])
+            out.setdefault("orders", []).append({"side": side, "kind": "check" if o["level"] else "now", "at": o["at"], "entry": entry,
+                                                 "stop": entry - side * o["risk"], "target": entry + side * o["reach"], "until": close,
+                                                 "hold": "until 21:55"})
+        return out if plan else dict(out, why=why)
     if rule == "strong":
         why, plan = strong_plan(rows, zone, clock, mid / ratio)
         close = dt.datetime.combine(at.date(), dt.time(end // 60, end % 60), zone).timestamp()
@@ -459,7 +530,7 @@ def step(state, found, clock):
             events.append((why, dict(trade, exit=price)))
         return events
     day = dt.datetime.fromtimestamp(clock, NY).date()
-    fresh, noise, daily = found.get("orders") or [], found["rule"] == "noise", found["rule"] in ("noise", "gap", "strong")
+    fresh, noise, daily = found.get("orders") or [], found["rule"] == "noise", found["rule"] in ("noise", "gap", "strong", "morning")
     if daily and state.get("done") == day:
         return events
     # an order given in an earlier pass may have been crossed since, which removes it from the new list
@@ -545,7 +616,7 @@ def table(found, lang):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Scalping orders with their backtest (trader-alerts).")
-    ap.add_argument("assets", nargs="*", help="%s, or any Yahoo stock symbol; default the six markets" % ", ".join(MARKETS))
+    ap.add_argument("assets", nargs="*", help="%s, or any Yahoo stock symbol; default all these markets" % ", ".join(MARKETS))
     ap.add_argument("--lang", choices=sorted(TEXT), default="en")
     ap.add_argument("--watch", type=int, metavar="MINUTES", help="look once a minute and print only what changes")
     ap.add_argument("--json", action="store_true")
