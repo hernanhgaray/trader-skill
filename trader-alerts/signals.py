@@ -42,7 +42,8 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-ONVISTA = "https://www.onvista.de/aktien/"
+ONVISTA = "https://www.onvista.de/"
+ONVISTA_DATA = "https://api.onvista.de/api/v1/instruments/%s/%s/snapshot"
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=%s&interval=%s"
 SWING_COST, INTRA_COST = 0.002, 0.001
 STALE_MIN = 40  # an older quote means a closed market (early close, holiday), whatever the clock says
@@ -122,9 +123,9 @@ def german_ticker(symbol, name, eur):
     return None
 
 
-def onvista_page(query):
+def onvista_page(query, kind="aktien"):
     """The data of an onvista stock or fund page; a German ticker or home symbol redirects to it."""
-    req = urllib.request.Request(ONVISTA + urllib.parse.quote(query), headers={"User-Agent": "Mozilla/5.0"})
+    req = urllib.request.Request(ONVISTA + kind + "/" + urllib.parse.quote(query), headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=20) as fh:
         m = re.search(r'__NEXT_DATA__"[^>]*>(.*?)</script>', fh.read().decode("utf-8", "replace"), re.S)
     data = json.loads(m.group(1))["props"]["pageProps"]["data"]
@@ -135,13 +136,31 @@ def plain(symbol):
     return re.sub(r"[^A-Z0-9]", "", symbol.upper()).lstrip("0")
 
 
-def onvista_quote(symbol, code, eur):
+def onvista_live(query, kind="aktien", page=None):
+    """The page with the quotes of onvista's own data service, which are seconds old. The page itself is
+    stored for five minutes, so it only fills in the exchanges the service leaves out."""
+    page = page or onvista_page(query, kind)
+    who = page.get("instrument") or {}
+    try:
+        req = urllib.request.Request(ONVISTA_DATA % (who["entityType"], who["entityValue"]), headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as fh:
+            new = json.load(fh)
+        first = [q for q in [new.get("quote")] + ((new.get("quoteList") or {}).get("list") or []) if q and q.get("market")]
+    except (OSError, ValueError, KeyError, AttributeError):
+        return page
+    seen = {q["market"].get("name") for q in first}
+    old = [q for q in [page.get("quote")] + ((page.get("quoteList") or {}).get("list") or [])
+           if q and (q.get("market") or {}).get("name") not in seen]
+    return dict(page, quote=None, quoteList={"list": first + old})
+
+
+def onvista_quote(symbol, code, eur, read=None):
     """The gettex bid and ask in euros with their time, or None. A ticker can open another company
     (AMZ is Allianz there), so the symbol and the price must both match."""
     base = symbol if "." not in symbol else symbol.rpartition(".")[0]
     for query in dict.fromkeys(filter(None, (ISIN.get(symbol), code, base))):
         try:
-            page = onvista_page(query)
+            page = (read or onvista_page)(query)
             who = page["instrument"]
             q = [x for x in page["quoteList"]["list"] if x["market"]["name"] == "gettex" and x["isoCurrency"] == "EUR"][0]
             bid, ask = float(q["bid"]), float(q["ask"])
@@ -181,8 +200,9 @@ def gettex(s, now=None):
         s["tradingview"] = "https://www.tradingview.com/chart/?symbol=" + urllib.parse.quote("GETTEX:" + code, safe="")
 
 
-def fetch(symbol, span, interval):
-    url = URL % (urllib.parse.quote(symbol), span, interval)
+def fetch(symbol, span, interval, extended=False):
+    """One Yahoo chart; extended adds the bars before and after the trading hours."""
+    url = URL % (urllib.parse.quote(symbol), span, interval) + "&includePrePost=true" * extended
     last = None
     for wait in (0, 3):
         time.sleep(wait)

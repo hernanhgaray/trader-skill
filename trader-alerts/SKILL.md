@@ -92,6 +92,39 @@ expected result drops by the wider spread. Without a match the Yahoo price stays
 - The list is today's names, so the backtest leaves out companies that failed
   and reads better than real life.
 
+## Scalping on request
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scalp.py" --lang es             # NASDAQ, SP500, DAX, DAX-AM, GOLD, SILVER, BRENT
+python3 "${CLAUDE_SKILL_DIR}/scalp.py" DAX NVDA SAP.DE       # some of them, or any stock; --json
+```
+
+Long and short orders with entry, gain exit and loss exit. The price is the
+real-time onvista one or the asset is discarded; the levels come from Yahoo
+five-minute bars. An order lives 30 minutes and a trade at most two hours,
+never overnight; NASDAQ, GOLD and SILVER may hold until the New York close. NASDAQ
+uses the noise area rule, tested on 2016 to 2026: it checks every half hour from
+10:00 New York, so run it a few minutes before to get both levels and just after
+to confirm. GOLD and SILVER sell short after a big gap down, tested on 2006 to
+2026: only from 9:35 to 9:45 New York, about 20 and 12 days a year.
+DAX buys at 15:35 German time when the day is up by more than a usual daily
+change and leaves by 17:30, tested on 2005 to 2026, about 29 days a year.
+DAX-AM trades the DAX both ways: checks every half hour from 9:30 to 12:00
+German time, holds until 21:55, tested on 2007 to 2026, about 40 days a year. "Do not trade" means the rule lost in the check: say so, and
+never present that row as a recommendation. "On trial" is the best of
+many tries, which luck alone can give: paper trade it first. Run it only when
+asked, and again before acting, because a signal ages in minutes.
+
+For "watch it for an hour or two", run it in the background and relay each line:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scalp.py" --watch 120 --lang es    # NASDAQ, GOLD, SILVER, DAX and DAX-AM, one pass a minute
+```
+
+It says when to get ready, when to enter and when to leave, and stays quiet
+otherwise. When onvista goes quiet it moves its last price with the ETF, and
+the line ends in "ETF": confirm that price elsewhere before acting on it.
+
 ## The NYSE clock
 
 Regular session 9:30 a.m. to 4:00 p.m. New York time, closed on weekends and
