@@ -5,7 +5,7 @@
     python3 scalp.py DAX NVDA SAP.DE          # some of them, or any stock
     python3 scalp.py --lang es --json
 
-The price comes from the public onvista page and must be real time: without a
+The price comes from onvista and must be real time: without a
 quote from the last three minutes the asset is discarded. The levels come from
 Yahoo five-minute bars of something that moves the same and arrives fresh (an
 ETF, or the DAX with its 15 minutes of delay, which the backtest also has),
@@ -219,7 +219,7 @@ def look(name, now=None):
     x = features(rows, zone, start, end)
     if known:
         out["backtest"] = judge(backtest(rows, x, rule, exits, cost, lag), sorted({d for d, i in zip(x["day"], x["in"]) if i}))
-        quote = live_quote(sig.onvista_page(page, kind), names, now or time.time())
+        quote = live_quote(sig.onvista_live(page, kind), names, now or time.time())
         ratio = 1.0 if symbol[0] == "^" else quote and scale(rows, quote)
     else:
         out["backtest"] = STOCK_BACK
@@ -227,7 +227,7 @@ def look(name, now=None):
         out["name"] = meta.get("longName") or name
         ratio = 1 / sig.eur_rates([meta["currency"]])[0][meta["currency"]]
         home = rows[-1][4] * ratio
-        quote = sig.onvista_quote(name, sig.german_ticker(name, out["name"], home), home)
+        quote = sig.onvista_quote(name, sig.german_ticker(name, out["name"], home), home, sig.onvista_live)
         quote = quote if quote and (now or time.time()) - quote["time"] <= FRESH else None
     if not quote:
         return dict(out, why="no real-time price")

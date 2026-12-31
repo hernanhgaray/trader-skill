@@ -43,6 +43,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 ONVISTA = "https://www.onvista.de/"
+ONVISTA_DATA = "https://api.onvista.de/api/v1/instruments/%s/%s/snapshot"
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=%s&interval=%s"
 SWING_COST, INTRA_COST = 0.002, 0.001
 STALE_MIN = 40  # an older quote means a closed market (early close, holiday), whatever the clock says
@@ -135,13 +136,31 @@ def plain(symbol):
     return re.sub(r"[^A-Z0-9]", "", symbol.upper()).lstrip("0")
 
 
-def onvista_quote(symbol, code, eur):
+def onvista_live(query, kind="aktien"):
+    """The page with the quotes of onvista's own data service, which are seconds old. The page itself is
+    stored for five minutes, so it only fills in the exchanges the service leaves out."""
+    page = onvista_page(query, kind)
+    who = page.get("instrument") or {}
+    try:
+        req = urllib.request.Request(ONVISTA_DATA % (who["entityType"], who["entityValue"]), headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as fh:
+            new = json.load(fh)
+        first = [q for q in [new.get("quote")] + ((new.get("quoteList") or {}).get("list") or []) if q and q.get("market")]
+    except (OSError, ValueError, KeyError, AttributeError):
+        return page
+    seen = {q["market"].get("name") for q in first}
+    old = [q for q in [page.get("quote")] + ((page.get("quoteList") or {}).get("list") or [])
+           if q and (q.get("market") or {}).get("name") not in seen]
+    return dict(page, quote=None, quoteList={"list": first + old})
+
+
+def onvista_quote(symbol, code, eur, read=None):
     """The gettex bid and ask in euros with their time, or None. A ticker can open another company
     (AMZ is Allianz there), so the symbol and the price must both match."""
     base = symbol if "." not in symbol else symbol.rpartition(".")[0]
     for query in dict.fromkeys(filter(None, (ISIN.get(symbol), code, base))):
         try:
-            page = onvista_page(query)
+            page = (read or onvista_page)(query)
             who = page["instrument"]
             q = [x for x in page["quoteList"]["list"] if x["market"]["name"] == "gettex" and x["isoCurrency"] == "EUR"][0]
             bid, ask = float(q["bid"]), float(q["ask"])

@@ -82,7 +82,7 @@ class Live(unittest.TestCase):
 
     def look(self, name="SP500"):
         with mock.patch.object(sc.sig, "fetch", return_value={}), mock.patch.object(sc.sig, "bars", return_value=self.rows), \
-                mock.patch.object(sc.sig, "onvista_page", return_value={"quote": self.quote}):
+                mock.patch.object(sc.sig, "onvista_live", return_value={"quote": self.quote}):
             return sc.look(name, self.now)
 
     def test_levels_are_in_onvista_prices(self):
@@ -110,6 +110,17 @@ class Live(unittest.TestCase):
         self.now += 5 * 3600
         self.quote["datetimeLast"] = dt.datetime.fromtimestamp(self.now, dt.timezone.utc).isoformat()
         self.assertEqual(self.look()["why"], "outside its hours")
+
+    def test_the_data_service_wins_and_the_page_fills_the_gaps(self):
+        q = lambda name, last: {"market": {"name": name}, "last": last}
+        page = {"instrument": {"entityType": "INDEX", "entityValue": "1"}, "quote": q("A", 1), "quoteList": {"list": [q("B", 2)]}}
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = b'{"quote": {"market": {"name": "A"}, "last": 9}}'
+        with mock.patch.object(sc.sig, "onvista_page", return_value=page):
+            with mock.patch.object(sc.sig.urllib.request, "urlopen", return_value=answer):
+                self.assertEqual([x["last"] for x in sc.sig.onvista_live("x")["quoteList"]["list"]], [9, 2])
+            with mock.patch.object(sc.sig.urllib.request, "urlopen", side_effect=OSError):
+                self.assertIs(sc.sig.onvista_live("x"), page)
 
     def test_unknown_exchange(self):
         self.assertEqual(sc.look("7203.T")["why"], "unknown hours")
