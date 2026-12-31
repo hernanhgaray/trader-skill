@@ -42,6 +42,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+ONVISTA = "https://www.onvista.de/aktien/"
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=%s&interval=%s"
 SWING_COST, INTRA_COST = 0.002, 0.001
 STALE_MIN = 40  # an older quote means a closed market (early close, holiday), whatever the clock says
@@ -83,6 +84,8 @@ GERMAN = dict(x.split("=") for x in (
     "TSLA=TL0 TMUS=TM5 AGNC=4OQ1 GSBD=GSB DOW=2OY MRK=6MK TEF.MC=TNE5 T=SOBA JPM=CMC BAC=NCB WFC=NWT GS=GOS MS=DWD "
     "ABBV=4AB TJX=TJX GEV=Y5C WMB=WMB NEE=FP3 AMT=A0T AMAT=AP2 GOOGL=ABEA AMZN=AMZ STAN.L=STD 6501.T=HIA1 "
     "8306.T=MFZ 2318.HK=PZX 9618.HK=013C").split())
+# stocks whose ticker opens another company at onvista (checked 2026-12-31)
+ISIN = {"EMR": "US2910111044", "CI": "US1255231003", "LYFT": "US55087P1049", "SDF.DE": "DE000KSAG888"}
 GERMAN_EXCHANGES = ("DE", "F", "MU", "SG", "DU", "HM", "HA", "BE")
 
 
@@ -119,11 +122,60 @@ def german_ticker(symbol, name, eur):
     return None
 
 
-def gettex(s):
-    """Point the chart link at the gettex listing in euros when there is one."""
+def onvista_page(query):
+    """The data of an onvista stock or fund page; a German ticker or home symbol redirects to it."""
+    req = urllib.request.Request(ONVISTA + urllib.parse.quote(query), headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as fh:
+        m = re.search(r'__NEXT_DATA__"[^>]*>(.*?)</script>', fh.read().decode("utf-8", "replace"), re.S)
+    data = json.loads(m.group(1))["props"]["pageProps"]["data"]
+    return data.get("snapshot") or data
+
+
+def plain(symbol):
+    return re.sub(r"[^A-Z0-9]", "", symbol.upper()).lstrip("0")
+
+
+def onvista_quote(symbol, code, eur):
+    """The gettex bid and ask in euros with their time, or None. A ticker can open another company
+    (AMZ is Allianz there), so the symbol and the price must both match."""
+    base = symbol if "." not in symbol else symbol.rpartition(".")[0]
+    for query in dict.fromkeys(filter(None, (ISIN.get(symbol), code, base))):
+        try:
+            page = onvista_page(query)
+            who = page["instrument"]
+            q = [x for x in page["quoteList"]["list"] if x["market"]["name"] == "gettex" and x["isoCurrency"] == "EUR"][0]
+            bid, ask = float(q["bid"]), float(q["ask"])
+            at = dt.datetime.fromisoformat(q["datetimeAsk"].replace("Z", "+00:00")).timestamp()
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+            continue
+        near = 0.15 if code and who.get("symbol") == code else 0.04 if plain(who.get("homeSymbol") or "") == plain(base) else 0
+        if 0 < bid <= ask and abs(ask / eur - 1) < near:
+            return {"code": who.get("symbol"), "isin": who.get("isin"), "bid": bid, "ask": ask, "time": int(at)}
+    return None
+
+
+def use_gettex_price(s, q, now):
+    """Enter a swing at the gettex ask when it is newer than the home quote; otherwise the Yahoo price stays."""
+    q["live"] = now - q["time"] < STALE_MIN * 60
+    q["used"] = "limit_eur" in s and s["rule"] != "orb30" and q["time"] > now - 60 * s["quote_age_min"]
+    s["gettex"] = q
+    if q["used"]:
+        # what the ask and half the spread cost beyond the costs the backtest already takes
+        extra = q["ask"] / s["entry_eur"] - 1 + (q["ask"] - q["bid"]) / 2 / q["ask"] - SWING_COST
+        s["expected_pct"] = round(s["expected_pct"] - 100 * max(0, extra), 2)
+        s["chased"] = not s["stop_eur"] < q["ask"] <= s["limit_eur"]
+
+
+def gettex(s, now=None):
+    """Point the chart link at the gettex listing in euros when there is one, and add its bid and ask."""
     if s["symbol"].startswith("^") or "=" in s["symbol"] or "entry_eur" not in s or s["symbol"] == "BTC-EUR":
         return
-    code = german_ticker(s["symbol"], s["name"], s["price"] * s["entry_eur"] / s["entry"])
+    eur = s["price"] * s["entry_eur"] / s["entry"]
+    code = german_ticker(s["symbol"], s["name"], eur)
+    q = onvista_quote(s["symbol"], code, eur)
+    if q:
+        code = code or q["code"]
+        use_gettex_price(s, q, now or time.time())
     if code:
         s["german_ticker"] = code
         s["tradingview"] = "https://www.tradingview.com/chart/?symbol=" + urllib.parse.quote("GETTEX:" + code, safe="")
@@ -523,7 +575,7 @@ def main(argv=None):
     ap.add_argument("--top", type=int, help="only the best N setups of each kind that can still be entered")
     ap.add_argument("--live", action="store_true",
                     help="also read today's unfinished daily bar; those setups can still vanish at the close")
-    ap.add_argument("--gettex", action="store_true", help="link the charts to gettex, in euros (use with --top)")
+    ap.add_argument("--gettex", action="store_true", help="link the charts to gettex and price the setups there, in euros (use with --top)")
     a = ap.parse_args(argv)
     names = (a.symbols or "").split(",")
     if a.symbols_file:

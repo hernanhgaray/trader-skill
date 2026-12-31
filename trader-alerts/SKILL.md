@@ -79,6 +79,9 @@ Both sell near the 60-day high or 2.5 ATR under the low, after 60 days at most.
 `strong` ranks the list, so it needs over 50 symbols. Each run backtests the
 rules on that same list, after costs. `--top` keeps only setups that can still be entered, `--live`
 adds setups from today's unfinished bar, `--json` adds prices in euros.
+`--gettex` also reads the gettex bid and ask from the public onvista page. A
+swing is then priced at that ask when it is newer than the home quote, and the
+expected result drops by the wider spread. Without a match the Yahoo price stays.
 
 - Compare `low` with `any_low` and `strong` with `any_strong`, the same trade
   bought on any day. If they are close, the signal adds little: say so.
