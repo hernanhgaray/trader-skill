@@ -42,7 +42,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-ONVISTA = "https://www.onvista.de/aktien/"
+ONVISTA = "https://www.onvista.de/"
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=%s&interval=%s"
 SWING_COST, INTRA_COST = 0.002, 0.001
 STALE_MIN = 40  # an older quote means a closed market (early close, holiday), whatever the clock says
@@ -122,9 +122,9 @@ def german_ticker(symbol, name, eur):
     return None
 
 
-def onvista_page(query):
+def onvista_page(query, kind="aktien"):
     """The data of an onvista stock or fund page; a German ticker or home symbol redirects to it."""
-    req = urllib.request.Request(ONVISTA + urllib.parse.quote(query), headers={"User-Agent": "Mozilla/5.0"})
+    req = urllib.request.Request(ONVISTA + kind + "/" + urllib.parse.quote(query), headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=20) as fh:
         m = re.search(r'__NEXT_DATA__"[^>]*>(.*?)</script>', fh.read().decode("utf-8", "replace"), re.S)
     data = json.loads(m.group(1))["props"]["pageProps"]["data"]
@@ -181,8 +181,9 @@ def gettex(s, now=None):
         s["tradingview"] = "https://www.tradingview.com/chart/?symbol=" + urllib.parse.quote("GETTEX:" + code, safe="")
 
 
-def fetch(symbol, span, interval):
-    url = URL % (urllib.parse.quote(symbol), span, interval)
+def fetch(symbol, span, interval, extended=False):
+    """One Yahoo chart; extended adds the bars before and after the trading hours."""
+    url = URL % (urllib.parse.quote(symbol), span, interval) + "&includePrePost=true" * extended
     last = None
     for wait in (0, 3):
         time.sleep(wait)

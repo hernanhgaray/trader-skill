@@ -92,6 +92,21 @@ expected result drops by the wider spread. Without a match the Yahoo price stays
 - The list is today's names, so the backtest leaves out companies that failed
   and reads better than real life.
 
+## Scalping on request
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scalp.py" --lang es             # NASDAQ, SP500, DAX, GOLD, SILVER, BRENT
+python3 "${CLAUDE_SKILL_DIR}/scalp.py" DAX NVDA SAP.DE       # some of them, or any stock; --json
+```
+
+Long and short orders with entry, gain exit and loss exit. The price is the
+real-time onvista one or the asset is discarded; the levels come from Yahoo
+five-minute bars. An order lives 30 minutes and a trade at most two hours,
+never overnight. "Do not trade" means the rule lost in the check: say so, and
+never present that row as a recommendation. "On trial" is the best of 35 tries
+on 60 days, which luck alone can give: paper trade it first. Run it only when
+asked, and again before acting, because a signal ages in minutes.
+
 ## The NYSE clock
 
 Regular session 9:30 a.m. to 4:00 p.m. New York time, closed on weekends and

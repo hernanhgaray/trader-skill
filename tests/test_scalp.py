@@ -1,0 +1,119 @@
+import datetime as dt
+import os
+import sys
+import unittest
+from unittest import mock
+
+from _load import ROOT, load
+
+sys.path.insert(0, os.path.join(ROOT, "trader-alerts"))  # scalp imports signals
+sc = load("trader-alerts", "scalp")
+
+NY = sc.NY
+
+
+def flat_days(days=6, price=100.0):
+    """Five-minute sessions 9:30 to 16:00 New York that swing one point around a price."""
+    rows = []
+    for d in range(days):
+        start = dt.datetime(2026, 11, 2 + d, 9, 30, tzinfo=NY).timestamp() if d < 5 else dt.datetime(2026, 11, 9, 9, 30, tzinfo=NY).timestamp()
+        for k in range(78):
+            rows.append([start + 300 * k, price, price + 0.5, price - 0.5, price])
+    return rows
+
+
+def features(rows):
+    return sc.features(rows, NY, 570, 960)
+
+
+class Rules(unittest.TestCase):
+    def test_session_levels_and_the_day_before(self):
+        rows = flat_days()
+        rows[10][2], rows[20][3] = 103.0, 97.0
+        x = features(rows)
+        self.assertIsNone(x["high"][5])
+        self.assertEqual((x["high"][80], x["low"][80], x["k"][80]), (103.0, 97.0, 2))
+        self.assertEqual(sc.orders(rows, x, "yesterday", 80, 77, 100.0), [(1, "stop", 103.0), (-1, "stop", 97.0)])
+        self.assertEqual(sc.orders(rows, x, "yesterday", 80, 77, 104.0), [(-1, "stop", 97.0)])
+
+    def test_range_waits_for_thirty_minutes_plus_the_delay(self):
+        rows = flat_days()
+        x = features(rows)
+        self.assertEqual(sc.orders(rows, x, "range30", 84, 83, 100.0), [])
+        self.assertEqual(sc.orders(rows, x, "range30", 85, 84, 100.0), [(1, "stop", 100.5), (-1, "stop", 99.5)])
+        self.assertEqual(sc.orders(rows, x, "range30", 78 + 36, 78 + 35, 100.0), [])
+
+    def test_ema_needs_the_three_averages_in_order(self):
+        x = {"atr": [1.0], "e20": [103.0], "e50": [102.0], "e200": [101.0]}
+        self.assertEqual(sc.orders([], x, "ema20", 0, 0, 104.0), [(1, "limit", 103.0)])
+        self.assertEqual(sc.orders([], x, "ema20", 0, 0, 102.0), [])
+        x["e50"] = [104.0]
+        self.assertEqual(sc.orders([], x, "ema20", 0, 0, 104.0), [])
+
+    def test_trade_long_short_gap_and_doubt(self):
+        rows = flat_days()
+        x = features(rows)
+        i, exits = 220, (1, 1, 24)
+        rows[i + 1][1:] = [100.5, 102.2, 100.4, 102]  # fills at 101, target 102 confirmed by the close
+        self.assertEqual(sc.trade(rows, x, i, [(1, "stop", 101.0)], 1.0, exits, 0.0)[0], i + 1)
+        self.assertAlmostEqual(sc.trade(rows, x, i, [(1, "stop", 101.0)], 1.0, exits, 0.0)[1], 102 / 101 - 1)
+        self.assertAlmostEqual(sc.trade(rows, x, i, [(-1, "limit", 101.0)], 1.0, exits, 0.0)[1], -(102 / 101 - 1))
+        rows[i + 1][1:] = [100, 103.2, 99.9, 101.5]  # target touched, close below it: not counted yet
+        rows[i + 2][1:] = [98, 98.5, 97, 98]  # opens beyond the stop at 100: leaves at the open
+        self.assertAlmostEqual(sc.trade(rows, x, i, [(1, "stop", 101.0)], 2.0, exits, 0.001)[1], 98 / 101 - 1 - 0.001)
+        self.assertIsNone(sc.trade(rows, x, i, [(1, "stop", 150.0)], 1.0, exits, 0.0))
+
+    def test_both_parts_must_win(self):
+        days = list(range(10))
+        good = [(d, 0.002) for d in days for _ in range(4)]
+        self.assertTrue(sc.judge(good, days)["tradable"])
+        self.assertFalse(sc.judge([(d, r if d < 6 else -r / 9) for d, r in good], days)["tradable"])
+        self.assertFalse(sc.judge(good[:20], days)["tradable"])
+        self.assertEqual(sc.judge([], days)["trades"], 0)
+
+
+class Live(unittest.TestCase):
+    def setUp(self):
+        self.rows = flat_days(6)[:78 * 5 + 12]
+        self.now = self.rows[-1][0] + 300 + 60
+        iso = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat()
+        self.quote = {"market": {"name": "UBS Indikation"}, "codeQualityPrice": "RLT", "last": 10000.0, "bid": 9999.0, "ask": 10001.0,
+                      "datetimeLast": iso(self.now - 20), "previousLast": 10000.0, "datetimePreviousLast": iso(self.rows[78 * 5 - 1][0] + 300)}
+
+    def look(self, name="SP500"):
+        with mock.patch.object(sc.sig, "fetch", return_value={}), mock.patch.object(sc.sig, "bars", return_value=self.rows), \
+                mock.patch.object(sc.sig, "onvista_page", return_value={"quote": self.quote}):
+            return sc.look(name, self.now)
+
+    def test_levels_are_in_onvista_prices(self):
+        r = self.look()
+        self.assertEqual([(o["side"], o["kind"]) for o in r["orders"]], [(1, "stop"), (-1, "stop")])
+        buy, sell = r["orders"]
+        self.assertAlmostEqual(buy["entry"], 10050.0)
+        self.assertAlmostEqual(sell["entry"], 9950.0)
+        self.assertTrue(buy["stop"] < buy["entry"] < buy["target"] and sell["target"] < sell["entry"] < sell["stop"])
+        self.assertIn("si pierde 9.950,0", sc.table([r], "es"))
+
+    def test_delayed_old_or_other_market_is_discarded(self):
+        for key, bad in (("codeQualityPrice", "DLY"), ("market", {"name": "Spotpreis"}),
+                         ("datetimeLast", dt.datetime.fromtimestamp(self.now - 600, dt.timezone.utc).isoformat())):
+            keep, self.quote[key] = self.quote[key], bad
+            self.assertEqual(self.look()["why"], "no real-time price", key)
+            self.quote[key] = keep
+
+    def test_no_signal_when_something_is_wrong(self):
+        self.quote["bid"], self.quote["ask"] = 10299.0, 10301.0
+        self.assertEqual(self.look()["why"], "prices do not match")
+        self.now += 1800
+        self.quote["datetimeLast"] = dt.datetime.fromtimestamp(self.now, dt.timezone.utc).isoformat()
+        self.assertEqual(self.look()["why"], "bars too old")
+        self.now += 5 * 3600
+        self.quote["datetimeLast"] = dt.datetime.fromtimestamp(self.now, dt.timezone.utc).isoformat()
+        self.assertEqual(self.look()["why"], "outside its hours")
+
+    def test_unknown_exchange(self):
+        self.assertEqual(sc.look("7203.T")["why"], "unknown hours")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -180,7 +180,7 @@ trader-screener/   SKILL.md, screen.py, rules.example.json
 trader-risk/       SKILL.md, check.py
 trader-broker/     SKILL.md, ticket.py, claude_desktop_config.example.json
 trader-tax/        SKILL.md, lots.py, portfolio.example.json
-trader-alerts/     SKILL.md, alerts.py, signals.py, report.py, alerts.example.json
+trader-alerts/     SKILL.md, alerts.py, signals.py, scalp.py, report.py, alerts.example.json
 trader-rebalance/  SKILL.md, rebalance.py
 tests/             unittest suite + offline fixtures
 ```
