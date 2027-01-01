@@ -148,7 +148,8 @@ class Fetcher(object):
 
 
 def yahoo_symbol(ticker):
-    return ticker.upper().replace(".", "-")
+    """BRK.B is BRK-B at Yahoo, but the dot stays before an exchange: SAP.DE, UU.L, 6098.T."""
+    return re.sub(r"\.([A-C])$", r"-\1", ticker.upper())
 
 
 def cik_map(fetcher, state):

@@ -56,6 +56,8 @@ class Feeds(unittest.TestCase):
 
     def test_yahoo_symbols(self):
         self.assertEqual(news.yahoo_symbol("BRK.B"), "BRK-B")
+        for abroad in ("SAP.DE", "UU.L", "6098.T", "1810.HK"):
+            self.assertEqual(news.yahoo_symbol(abroad), abroad)
 
 
 class Tagging(unittest.TestCase):

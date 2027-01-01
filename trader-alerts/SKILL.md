@@ -129,6 +129,29 @@ It says when to get ready, when to enter and when to leave, and stays quiet
 otherwise. When onvista goes quiet it moves its last price with the ETF, and
 the line ends in "ETF": confirm that price elsewhere before acting on it.
 
+### Check the day first
+
+Before a watch, and before naming a stock to buy, say in one line how the day
+looks:
+
+1. Today's high-importance releases for the US, the euro area and Germany,
+   with their local time, from an economic calendar (a connected one, else a
+   web search). Say so when neither answers.
+2. The VIX, the main indexes and the news that moves the whole market.
+3. `/trader-news` for each stock about to be recommended. Open a story before
+   using it.
+
+- **Red, do not trade:** a Federal Reserve decision that day, for NASDAQ,
+  NASDAQ-FAST, GOLD and SILVER; a closed or half-day market; no live price.
+- **Yellow, trade with care:** no new entry from 10 minutes before to 10
+  minutes after a high-importance release; VIX at 30 or more; a shock in the
+  news. Name the reason.
+- **Green:** none of these.
+
+This is caution, not a tested edge. On 2016 to 2026 the NASDAQ rule lost on
+the 17 Fed days it traded (-0.29% on average), too few to be sure, and made
+money on jobs days and with the VIX over 30. Never say it raises the win rate.
+
 ## The NYSE clock
 
 Regular session 9:30 a.m. to 4:00 p.m. New York time, closed on weekends and
