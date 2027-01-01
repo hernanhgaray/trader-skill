@@ -14,8 +14,10 @@ state of the market picks the rule: its index above or under its 200-day average
             60 days. Target: 90% of the range. Stop: 2.5 ATR under the low.
   strong    rising market. One of the strongest 20% of the watchlist (return of
             the last year without the last month), above its 200-day average,
-            at least half of its highest close, RSI(2) under 10. Target: the
-            60-day high. Stop: 2.5 ATR under the low made since that high.
+            at least half of its highest close, RSI(2) under 10. Target: 3 ATR
+            over the 60-day high. Stop: 2.5 ATR under the low made since then.
+            Selling at the high itself won more often (56% against 46%) but
+            made half as much per trade, in both halves of 2018 to 2026.
             It ranks the watchlist, so it needs over 50 symbols.
 Both leave after 60 days if neither exit is hit. "any_low" and "any_strong" in
 the backtest have the same market, stocks and exits but buy on any day: compare.
@@ -47,7 +49,7 @@ ONVISTA_DATA = "https://api.onvista.de/api/v1/instruments/%s/%s/snapshot"
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=%s&interval=%s"
 SWING_COST, INTRA_COST = 0.002, 0.001
 STALE_MIN = 40  # an older quote means a closed market (early close, holiday), whatever the clock says
-RANGE, STOP_ATR, HOLD, RSI_MAX = 60, 2.5, 60, 10
+RANGE, STOP_ATR, HOLD, RSI_MAX, BEYOND_ATR = 60, 2.5, 60, 10, 3
 INDEX = {"DE": "^GDAXI", "L": "^FTSE", "T": "^N225", "KS": "^KS11", "KQ": "^KS11", "HK": "^HSI"}  # others: S&P 500
 
 
@@ -320,7 +322,7 @@ def strong_setup(x, i, any_day=False):
     if not any_day and ind["rsi2"][i] >= RSI_MAX:
         return None
     k = max(range(i - RANGE + 1, i + 1), key=lambda j: b[j][2])
-    return min(r[3] for r in b[k:i + 1]) - STOP_ATR * atr, b[k][2]
+    return min(r[3] for r in b[k:i + 1]) - STOP_ATR * atr, b[k][2] + BEYOND_ATR * atr
 
 
 def swing_trade(b, i, stop, target):
@@ -528,9 +530,15 @@ def scan(symbols, now=None, top=None, live=False):
         ("any_strong", strong_setup, True))}
     back = {k: stats(v) for k, v in trades.items()}
     back["orb30"] = stats([t for x in data for t in x["orb"]])
+    try:  # for information: no rule uses it
+        v = bars(fetch("^VIX", "1mo", "1d"))
+        vix = {"price": round(v[-1][4], 2), "before": round(v[-2][4], 2)}
+    except (RuntimeError, KeyError, IndexError) as exc:
+        vix = None
+        errors.append("^VIX: %s" % exc)
     rates, past = eur_rates(x["currency"] for x in data)
     out = {"as_of_utc": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%d %H:%M"), "per_eur": rates,
-           "backtest": back, "swing": [], "intraday": [], "errors": errors, "scanned": len(data),
+           "backtest": back, "swing": [], "intraday": [], "errors": errors, "scanned": len(data), "vix": vix,
            "rising": {k: last_known(v, int(now // 86400), 12) for k, v in markets.items()}}
     for x in data:
         base = {k: x[k] for k in ("symbol", "name", "currency", "price", "quote_age_min", "open")}
@@ -569,6 +577,8 @@ def show(r):
             k, v["trades"], v["win_pct"], v["avg_pct"], v.get("halves_avg_pct"),
             "tradable" if v["tradable"] else "NOT TRADABLE: no edge"))
     print("\nMarkets: " + ", ".join("%s %s" % (k, "rising" if v else "falling") for k, v in r["rising"].items()))
+    if r.get("vix"):
+        print("VIX: %.1f (%.1f the day before)" % (r["vix"]["price"], r["vix"]["before"]))
     print("\nSwing")
     for s in r["swing"]:
         print("  %-10s %-6s win %s%%  expected %+.2f%%  entry %.5g %s  target %.5g (+%s%%)  stop %.5g (-%s%%)  %d days at most%s%s" % (

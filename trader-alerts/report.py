@@ -115,8 +115,9 @@ def markdown(r, lang):
     t = TEXT[lang]
     # the status column only appears when some row is not a confirmed setup
     mixed = any(status(s, t) != t["ok"] for s in r["swing"] + r["intraday"])
+    vix = [number(r["vix"]["price"], lang)] if r.get("vix") else []  # the same in every row, for information
     out = ["| " + " | ".join(["", t["asset"], t["now"], t["gx"], t["year"], t["max"], t["target"], t["stop"], t["win"], t["avg"]]
-                             + [t["status"]] * mixed + ["TradingView"]) + " |", "|" + "---|" * (11 + mixed)]
+                             + ["VIX"] * len(vix) + [t["status"]] * mixed + ["TradingView"]) + " |", "|" + "---|" * (11 + len(vix) + mixed)]
     for kind in ("swing", "intraday"):
         for s in map(ready, r[kind]):
             limit = price(s, "limit", lang) if kind == "swing" else "%s %s" % (t["over"].lower(), price(s, "limit", lang))
@@ -124,7 +125,7 @@ def markdown(r, lang):
                 t[s["rule"]], "%s (%s)" % (s["name"].replace("|", "/"), s.get("german_ticker", s["symbol"])), price(s, "price", lang), quotes(s, lang), year(s, lang), limit,
                 "%s (%s)" % (price(s, "target", lang), change(s, "target", lang)),
                 "%s (%s)" % (price(s, "stop", lang), change(s, "stop", lang)), "%.0f%%" % s["win_pct"],
-                number(s["expected_pct"], lang, True) + "%"] + [status(s, t)] * mixed
+                number(s["expected_pct"], lang, True) + "%"] + vix + [status(s, t)] * mixed
                 + ["[%s](%s)" % (t["view"], s["tradingview"])]) + " |")
     return "\n".join(out) if r["swing"] or r["intraday"] else t["none"]
 
@@ -180,7 +181,7 @@ def page(r, lang):
                    for k in ("swing", "intraday") if r[k])
     return ('<!DOCTYPE html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
             '<title>%s</title><style>%s</style></head><body><main><h1>%s</h1><p>%s</p>%s</main><script>%s</script></body></html>'
-            % (lang, t["title"], CSS, t["title"], t["foot"] % r["as_of_utc"], body or t["none"], JS))
+            % (lang, t["title"], CSS, t["title"], ("VIX %s. " % number(r["vix"]["price"], lang) if r.get("vix") else "") + t["foot"] % r["as_of_utc"], body or t["none"], JS))
 
 
 def main(argv=None):

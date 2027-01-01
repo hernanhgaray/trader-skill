@@ -5,6 +5,11 @@
     python3 scalp.py DAX NVDA SAP.DE          # some of them, or any stock
     python3 scalp.py --lang es --json
     python3 scalp.py --watch 120 --lang es    # one pass a minute; prints only what changes
+    python3 scalp.py --capital 5000 --risk 0.25   # euros, and percent of them lost at the stop
+
+Every order carries its size: the same euros are lost at every stop, so a far
+stop means a smaller trade. On 2016 to 2026 that cut the worst fall of all the
+rules together from 17% to 12% with about the same gain.
 
 The price comes from onvista and must be real time: without a
 quote from the last three minutes the asset is discarded. The levels come from
@@ -100,6 +105,8 @@ BACK = {
     # WTI, for want of long Brent bars: 2005 to 2014 and 2015 to 2020
     "BRENT": {"trades": 2950, "win_pct": 49.0, "avg_pct": -0.010, "parts_avg_pct": [-0.002, -0.027], "tradable": False},
 }
+# usual leverage of the knock-outs for each market, to turn the size into the amount to pay; five times the capital at most
+LEVERAGE, MOST = {"NASDAQ": 6, "NASDAQ-FAST": 6, "DAX": 5, "DAX-AM": 5, "GOLD": 3.6, "SILVER": 3}, 5
 WATCHED = ("NASDAQ", "NASDAQ-FAST", "GOLD", "SILVER", "DAX", "DAX-AM")  # the ones whose rule won in both parts
 MADRID = ZoneInfo("Europe/Madrid")
 EURO = (".DE", ".PA", ".AS", ".MI", ".MC", ".BR")
@@ -108,15 +115,15 @@ STOCK_RULE, STOCK_COST = ("range30", (3, 1, 24)), 8e-4
 STOCK_BACK = {"trades": 1961, "win_pct": 47.7, "avg_pct": -0.023, "parts_avg_pct": [-0.003, -0.051], "tradable": False}
 
 TEXT = {
-    "en": {"head": ["Asset", "Rule", "Now (real time)", "Signal", "Entry", "Sell with a gain", "Sell with a loss", "Wins", "Average", "Verdict"],
+    "en": {"head": ["Asset", "Rule", "Now (real time)", "Signal", "Entry", "Sell with a gain", "Sell with a loss", "Size", "Wins", "Average", "Verdict"],
            "ema20": "Pullback to the EMA 20", "yesterday": "Break of yesterday's high or low", "bollinger": "Bollinger band with the trend",
            "range30": "Break of the first 30 minutes", "noise": "Noise area", "gap": "Short after a big gap down", "strong": "Buy a strong day", "morning": "Morning noise area", "impulse": "Strong impulse, under an hour", "check": "if at {at} it is above", "check-1": "if at {at} it is below",
            "ago": "%s (%d s ago)", 1: "Buy (long)", -1: "Sell (short)", "now": "now", "limit": "if it falls to", "limit-1": "if it rises to",
            "stop": "if it breaks above", "stop-1": "if it breaks below", "ok": "On trial: won in both parts", "weak": "Signal only, no real money: weak before 2016",
            "no": "Do not trade: lost in the check", "none": "No signal", "out": "Discarded", "enter": "ENTER NOW", "wait": "Get ready:", "target": "reached the gain exit at", "stopped": "hit the loss exit at",
            "time": "time is up, close at", "blind": "no live price for three passes", "back": "the live price is back", "started": "watching",
-           "finished": "End of the watch: %d passes, %d entries"},
-    "es": {"head": ["Activo", "Estrategia", "Precio ahora (tiempo real)", "Señal", "Entrada", "Salida con ganancia", "Salida con pérdida", "Aciertos",
+           "size": "%s € (risks %s €)", "ko": "%s € in a %sx knock-out (risks %s €)", "finished": "End of the watch: %d passes, %d entries"},
+    "es": {"head": ["Activo", "Estrategia", "Precio ahora (tiempo real)", "Señal", "Entrada", "Salida con ganancia", "Salida con pérdida", "Monto", "Aciertos",
                     "Resultado medio", "Veredicto"],
            "ema20": "Retroceso a la EMA 20", "yesterday": "Ruptura del máximo o mínimo de ayer",
            "bollinger": "Banda de Bollinger a favor de la tendencia", "range30": "Ruptura de los primeros 30 minutos",
@@ -125,7 +132,8 @@ TEXT = {
            "stop": "si supera", "stop-1": "si pierde", "ok": "En prueba: ganó en las dos partes", "weak": "Solo aviso, sin dinero real: floja antes de 2016",
            "no": "No operar: perdió en la comprobación", "none": "Sin señal", "out": "Descartado", "enter": "ENTRAR AHORA", "wait": "Preparar:", "target": "llegó a la salida con ganancia en",
            "stopped": "tocó la salida con pérdida en", "time": "se acabó el tiempo, cerrar a", "blind": "sin precio en vivo hace tres pasadas",
-           "back": "volvió el precio en vivo", "started": "vigilando", "finished": "Fin de la vigilancia: %d pasadas, %d entradas"},
+           "back": "volvió el precio en vivo", "started": "vigilando", "size": "%s € (arriesga %s €)", "ko": "%s € en knock-out de %sx (arriesga %s €)",
+           "finished": "Fin de la vigilancia: %d pasadas, %d entradas"},
 }
 WHY = {
     "es": {"no real-time price": "onvista no tiene precio en tiempo real ahora", "bars too old": "las velas llegan con demasiado atraso",
@@ -605,18 +613,28 @@ def step(state, found, clock):
     return events
 
 
-def say(name, found, event, order, lang):
+def size(name, order, lang, money):
+    """What to pay so that the stop loses the chosen euros, spread aside."""
+    capital, risk = money
+    full = min(capital * risk / 100 / abs(order["stop"] / order["entry"] - 1), MOST * capital)
+    lost = number(full * abs(order["stop"] / order["entry"] - 1), lang, whole=True)
+    k = LEVERAGE.get(name)
+    return (TEXT[lang]["ko"] % (number(full / k, lang, whole=True), ("%g" % k).replace(".", "," if lang == "es" else "."), lost) if k
+            else TEXT[lang]["size"] % (number(full, lang, whole=True), lost))
+
+
+def say(name, found, event, order, lang, money=(10000, 0.5)):
     t, n = TEXT[lang], lambda v: number(v, lang)
     if order is None:
         return "%s: %s" % (name, t[event])
     if event in ("target", "stopped", "time"):
         return "%s: %s %s (%s%%)" % (name, t[event], n(order["exit"]), number(100 * order["side"] * (order["exit"] / order["entry"] - 1), lang, True))
     how = "" if event == "enter" else t.get(order["kind"] + ("-1" if order["side"] < 0 else ""), t.get(order["kind"], "")).format(at=order.get("at", ""))
-    return "%s: %s %s %s %s | %s %s | %s %s | %s" % (name, t[event], t[order["side"]], how, n(order["entry"]), t["head"][5], n(order["target"]),
-                                                     t["head"][6], n(order["stop"]), found["source"])
+    return "%s: %s %s %s %s | %s %s | %s %s | %s %s | %s" % (name, t[event], t[order["side"]], how, n(order["entry"]), t["head"][5], n(order["target"]),
+                                                     t["head"][6], n(order["stop"]), t["head"][7], size(name, order, lang, money), found["source"])
 
 
-def watch(names, minutes, lang, every=60):
+def watch(names, minutes, lang, every=60, money=(10000, 0.5)):
     memory, states, end, passes, seen = {n: {} for n in names}, {n: {} for n in names}, time.time() + 60 * minutes, 0, 0
     while time.time() < end:
         began = time.time()
@@ -628,7 +646,7 @@ def watch(names, minutes, lang, every=60):
                 print("%s: %s" % (name, TEXT[lang]["started"] if "bid" in one else WHY[lang].get(one["why"], one["why"])), flush=True)
             for event, order in step(states[name], one, time.time()):
                 seen += event == "enter"
-                print(dt.datetime.now(MADRID).strftime("%H:%M ") + say(name, one, event, order, lang), flush=True)
+                print(dt.datetime.now(MADRID).strftime("%H:%M ") + say(name, one, event, order, lang, money), flush=True)
         time.sleep(max(1, min(every - (time.time() - began), end - time.time())))
     print(TEXT[lang]["finished"] % (passes, seen), flush=True)
 
@@ -640,12 +658,12 @@ def safe_look(name, memory=None):
         return {"asset": name, "why": "%s: %s" % (type(exc).__name__, exc)}
 
 
-def number(v, lang, signed=False):
-    s = "{:{}{}.{}f}".format(v, "+" if signed else "", ",", 2 if signed or abs(v) < 1000 else 1)
+def number(v, lang, signed=False, whole=False):
+    s = "{:{}{}.{}f}".format(v, "+" if signed else "", ",", 0 if whole else 2 if signed or abs(v) < 1000 else 1)
     return s.translate(str.maketrans(",.", ".,")) if lang == "es" else s
 
 
-def table(found, lang):
+def table(found, lang, money=(10000, 0.5)):
     t = TEXT[lang]
     out = ["| " + " | ".join(t["head"]) + " |", "|" + "---|" * len(t["head"])]
     for r in found:
@@ -658,11 +676,11 @@ def table(found, lang):
         for o in r.get("orders") or []:
             pct = lambda v: "%s (%s%%)" % (number(v, lang), number(100 * o["side"] * (v / o["entry"] - 1), lang, True))
             how = t.get(o["kind"] + ("-1" if o["side"] < 0 else ""), t[o["kind"]]).format(at=o.get("at", ""))
-            out.append("| " + " | ".join([name, rule, now, t[o["side"]], how + " " + number(o["entry"], lang), pct(o["target"]), pct(o["stop"])]
+            out.append("| " + " | ".join([name, rule, now, t[o["side"]], how + " " + number(o["entry"], lang), pct(o["target"]), pct(o["stop"]), size(r["asset"], o, lang, money)]
                                          + stats + [verdict]) + " |")
         if not r.get("orders"):
             why = WHY[lang].get(r["why"], r["why"])
-            out.append("| " + " | ".join([name, rule, now, "%s: %s" % (t["none"] if "bid" in r else t["out"], why), "-", "-", "-"]
+            out.append("| " + " | ".join([name, rule, now, "%s: %s" % (t["none"] if "bid" in r else t["out"], why), "-", "-", "-", "-"]
                                          + stats + [verdict]) + " |")
     return "\n".join(out)
 
@@ -673,15 +691,20 @@ def main(argv=None):
     ap.add_argument("--lang", choices=sorted(TEXT), default="en")
     ap.add_argument("--watch", type=int, metavar="MINUTES", help="look once a minute and print only what changes")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--capital", type=float, default=10000, help="euros set aside for this (default 10000)")
+    ap.add_argument("--risk", type=float, default=0.5, help="percent of the capital lost at a stop (default 0.5)")
     a = ap.parse_args(argv)
+    if a.capital <= 0 or not 0 < a.risk <= 2:
+        ap.error("--capital must be positive and --risk between 0 and 2")
+    money = (a.capital, a.risk)
 
     names = [n.upper() for n in a.assets] or list(MARKETS)
     if a.watch:
-        watch([n.upper() for n in a.assets] or list(WATCHED), a.watch, a.lang)
+        watch([n.upper() for n in a.assets] or list(WATCHED), a.watch, a.lang, money=money)
         return 0
     with ThreadPoolExecutor(3) as pool:
         found = list(pool.map(safe_look, names))
-    print(json.dumps(found, indent=1) if a.json else table(found, a.lang))
+    print(json.dumps(found, indent=1) if a.json else table(found, a.lang, money))
     return 0 if any("bid" in r for r in found) else 1
 
 

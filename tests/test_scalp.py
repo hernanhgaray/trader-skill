@@ -264,6 +264,18 @@ class Impulse(unittest.TestCase):
         self.assertEqual(step(80, now + 600 + 3300), ["time"])
 
 
+class Size(unittest.TestCase):
+    def test_every_stop_loses_the_same_euros(self):
+        near, far = {"entry": 100.0, "stop": 99.0}, {"entry": 100.0, "stop": 102.0}
+        self.assertEqual(sc.size("NASDAQ", near, "es", (10000, 0.5)), "833 € en knock-out de 6x (arriesga 50 €)")
+        self.assertEqual(sc.size("NASDAQ", far, "en", (10000, 0.5)), "417 € in a 6x knock-out (risks 50 €)")
+        self.assertEqual(sc.size("GOLD", far, "es", (10000, 0.5)), "694 € en knock-out de 3,6x (arriesga 50 €)")
+        self.assertEqual(sc.size("NVDA", far, "es", (10000, 1)), "5.000 € (arriesga 100 €)")
+
+    def test_never_over_five_times_the_capital(self):
+        self.assertEqual(sc.size("NVDA", {"entry": 100.0, "stop": 99.94}, "es", (1000, 1)), "5.000 € (arriesga 3 €)")
+
+
 class Watch(unittest.TestCase):
     T = dt.datetime(2026, 11, 23, 11, 0, tzinfo=NY).timestamp()
 
