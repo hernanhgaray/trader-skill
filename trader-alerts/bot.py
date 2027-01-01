@@ -5,6 +5,7 @@
     python3 bot.py bell --minutes 115 --lang es      # waits, prints the next signals or exits, and ends
     python3 bot.py swing signals.json --lang es      # opens and closes the swing trades; file from signals.py --json --gettex
     python3 bot.py note 6098.T "Esperar"             # a remark on an open trade
+    python3 bot.py until 20:00                       # no scalping entry after that, Madrid time; open trades run on
     python3 bot.py status
     python3 bot.py report --lang es --html day.html  # today and since the start, real against backtest
 
@@ -60,7 +61,7 @@ TEXT = {
            "void": "sin cierre, no cuenta", "rebuilt": " (reconstruida)", "none": "Sin operaciones hoy.", "ko": "Knock-out %s (%sx) a %s €, spread equivalente %s%%, poner %s €: %s",
            "wide": " | SPREAD ALTO, no conviene", "noko": "sin precio del knock-out", "in": "COMPRA SWING %s (%s) a %s € | vender con ganancia %s € | vender con pérdida %s €",
            "out": "%s: %s, %s%%, %s €", "high": "%s: no se entra, gettex pide %s € y el máximo es %s €", "stop": "La vigilancia se detuvo: volver a lanzarla.",
-           "busy": "ya hay una vigilancia en marcha", "split": "%s: salto de precio raro (¿división de acciones?), revisar a mano",
+           "over": "Scalping terminado por hoy. No volver a lanzar watch ni bell hasta el próximo día de bolsa.", "busy": "ya hay una vigilancia en marcha", "split": "%s: salto de precio raro (¿división de acciones?), revisar a mano",
            "few": "Sin dinero real. Hacen falta unas %d operaciones cerradas por estrategia para sacar conclusiones." % ENOUGH,
            "total": "Total desde el %s: %s € en %d operaciones cerradas (scalping %s €, swing %s €).", "today": "Hoy, %s: %s €, %d entradas, %d cierres.", "all": "Todas las operaciones",
            "curve": "Resultado acumulado en euros, operaciones cerradas", "empty": "Todavía no hay operaciones cerradas.", "scalp": "Scalping", "swing": "Swing", "day": "Hoy y abiertas"},
@@ -72,7 +73,7 @@ TEXT = {
            "void": "no exit known, not counted", "rebuilt": " (rebuilt)", "none": "No trades today.", "ko": "Knock-out %s (%sx) at %s €, equivalent spread %s%%, pay %s €: %s",
            "wide": " | WIDE SPREAD, better not", "noko": "no knock-out price", "in": "SWING BUY %s (%s) at %s € | sell with a gain %s € | sell with a loss %s €",
            "out": "%s: %s, %s%%, %s €", "high": "%s: no entry, gettex asks %s € and the limit is %s €", "stop": "The watch stopped: start it again.",
-           "busy": "a watch is already running", "split": "%s: odd price jump (a split?), check by hand",
+           "over": "Scalping is over for today. Do not start watch or bell again until the next trading day.", "busy": "a watch is already running", "split": "%s: odd price jump (a split?), check by hand",
            "few": "No real money. It takes about %d closed trades per strategy to conclude anything." % ENOUGH,
            "total": "Total since %s: %s € in %d closed trades (scalping %s €, swing %s €).", "today": "Today, %s: %s €, %d entries, %d exits.", "all": "All trades",
            "curve": "Running result in euros, closed trades", "empty": "No closed trades yet.", "scalp": "Scalping", "swing": "Swing", "day": "Today and open"},
@@ -102,7 +103,7 @@ def glance(path):
         with open(path, encoding="utf-8") as fh:
             return json.load(fh)
     except OSError:
-        return {"events": [], "told": 0, "beat": 0}
+        return {"events": [], "told": 0, "beat": 0, "trades": []}
 
 
 def day_of(t):
@@ -113,6 +114,24 @@ def tell(b, clock, text):
     """A line for the bell, kept until it is read."""
     last = b["events"][-1]["n"] if b["events"] else b["told"]
     b["events"] = b["events"][-300:] + [{"n": last + 1, "at": clock, "text": dt.datetime.fromtimestamp(clock, MADRID).strftime("%H:%M ") + text}]
+
+
+def late(b, clock):
+    """True after the hour of the day, Madrid time, set for the last scalping entry."""
+    return bool(b.get("until")) and dt.datetime.fromtimestamp(clock, MADRID).strftime("%H:%M") >= b["until"]
+
+
+def finished(b, clock):
+    return late(b, clock) and not any(r["state"] == "open" and r["rule"] in sc.MARKETS for r in b["trades"])
+
+
+def minutes_of(rule, until, day):
+    """Minutes of that day in which the rule can give an entry, before the last hour."""
+    zone, first, last = WINDOW[rule]
+    if until:
+        cut = dt.datetime.combine(dt.date.fromisoformat(day), dt.time.fromisoformat(until), MADRID).astimezone(zone)
+        last = min(last, cut.hour * 60 + cut.minute)
+    return max(0, last - first)
 
 
 def pack(state):
@@ -259,6 +278,9 @@ def watch(path, minutes, lang, money, every=60):
             b["beat"] = time.time()
         while time.time() < end:
             began = time.time()
+            if finished(glance(path), began):
+                print(t["over"])
+                return 0
             with ThreadPoolExecutor(3) as pool:
                 found = dict(zip(names, pool.map(lambda n: sc.safe_look(n, memory[n]), names)))
             one_pass(path, names, found, states, memory, time.time(), lang, money)
@@ -267,9 +289,12 @@ def watch(path, minutes, lang, money, every=60):
 
 
 def one_pass(path, names, found, states, memory, clock, lang, money, ko=knockout):
-    t, done = TEXT[lang], []
+    t, done, closed = TEXT[lang], [], late(glance(path), clock)
     for name in names:
         one = found[name]
+        if closed and not states[name].get("trade"):  # open trades run on to their exit
+            states[name]["waiting"] = []
+            continue
         for event, order in sc.step(states[name], one, clock):
             if event in ("enter", "target", "stopped", "time"):
                 done.append((name, event, order, ko(name, order["side"])))
@@ -295,7 +320,7 @@ def one_pass(path, names, found, states, memory, clock, lang, money, ko=knockout
         for name in names:
             zone, first, last = WINDOW[name]
             at, one = dt.datetime.fromtimestamp(clock, zone), found[name]
-            if at.weekday() < 5 and first <= at.hour * 60 + at.minute < last:
+            if not closed and at.weekday() < 5 and first <= at.hour * 60 + at.minute < last:
                 seen = b["cover"].setdefault(day_of(clock), {}).setdefault(name, 0)
                 b["cover"][day_of(clock)][name] = seen + ("bid" in one and one.get("why") not in ("bars too old", "prices do not match"))
             live = next((r for r in b["trades"] if r["rule"] == name and r["state"] == "open"), None)
@@ -329,6 +354,9 @@ def bell(path, minutes, lang, every=5):
             with book(path) as b:
                 b["told"] = new[-1]["n"]
             print("\n".join(e["text"] for e in new))
+            return 0
+        if finished(b, time.time()):
+            print(TEXT[lang]["over"])
             return 0
         if time.time() - max(beat, began) > 300:
             print(TEXT[lang]["stop"])
@@ -416,7 +444,8 @@ def summary(b, today):
         back = sc.BACK.get(rule) or b["expected"].get(rule) or {}
         watched = None
         if rule in WINDOW:
-            watched = min(100.0, 100.0 * (b["cover"].get(today) or {}).get(rule, 0) / (WINDOW[rule][2] - WINDOW[rule][1]))
+            span = minutes_of(rule, b.get("until"), today)
+            watched = min(100.0, 100.0 * (b["cover"].get(today) or {}).get(rule, 0) / span) if span else None
         out.append({"rule": rule, "today": sum(day_of(r["opened"]) == today for r in rows), "open": sum(r["state"] == "open" for r in rows), "closed": len(over),
                     "win": 100.0 * sum(r["ret_pct"] > 0 for r in over) / len(over) if over else None, "avg": sum(r["ret_pct"] for r in over) / len(over) if over else None,
                     "back_win": back.get("win_pct"), "back_avg": back.get("avg_pct"), "watched": watched,
@@ -546,6 +575,8 @@ def main(argv=None):
     c = sub.add_parser("note", parents=[shared], help="a remark on an open trade")
     c.add_argument("asset")
     c.add_argument("text")
+    h = sub.add_parser("until", parents=[shared], help="last hour of the day for a scalping entry, Madrid time; kept in the journal")
+    h.add_argument("hour", help="HH:MM, or none")
     sub.add_parser("status", parents=[shared], help="is the watch alive")
     r = sub.add_parser("report", parents=[shared], help="today and since the start")
     r.add_argument("--html")
@@ -567,7 +598,14 @@ def main(argv=None):
             for x in rows:
                 x["note"] = a.text
             return 0 if rows else 1
+        if a.do == "until":
+            b["until"] = None if a.hour == "none" else dt.time.fromisoformat(a.hour).strftime("%H:%M")
+            print("last scalping entry: %s" % (b["until"] or "no limit"))
+            return 0
         if a.do == "status":
+            if finished(b, time.time()):
+                print(TEXT[a.lang]["over"])
+                return 0
             age = time.time() - b["beat"]
             print("watch %s, last pass %d s ago, %d open trades" % ("alive" if age < 180 else "OFF", age, sum(x["state"] == "open" for x in b["trades"])))
             return 0 if age < 180 else 1

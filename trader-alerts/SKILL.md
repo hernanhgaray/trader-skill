@@ -156,6 +156,9 @@ python3 "${CLAUDE_SKILL_DIR}/bot.py" report --lang es --html day.html
 - Start `watch` and `bell` together. Each time `bell` ends, relay its lines at
   once and start it again. When `watch` ends, start it again: it follows its
   open trades on bars for the minutes it missed.
+- `bot.py until 20:00` takes no scalping entry after that hour (Madrid). Open
+  trades are still followed to their own exit, then `watch` and `bell` end and
+  say that the day is over: do not start them again.
 - The euros come from the real bid and ask of a knock-out (`KNOCKOUT` in the
   file) at entry and exit. Replace one that was knocked out or has moved far
   from its leverage.

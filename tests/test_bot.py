@@ -54,6 +54,19 @@ class Scalping(Base):
         self.assertEqual(b["cover"]["2026-11-23"]["NASDAQ"], 3)
         self.assertEqual(b["cover"]["2026-11-23"]["NASDAQ-FAST"], 0)  # no price, not watched
 
+    def test_no_entry_after_the_last_hour_but_the_open_trade_runs_on(self):
+        bot.main(["until", "17:02", "--state", self.path])  # noon in the test is 17:00 in Madrid
+        states = {n: {} for n in sc.WATCHED}
+        self.go(states, 100.0, 1, [order()])
+        with bot.book(self.path) as b:
+            self.assertEqual((bot.late(b, NOON + 60), bot.late(b, NOON + 120), bot.finished(b, NOON + 120)), (False, True, False))
+        self.go(states, 102.5, 3, [order()])
+        b = self.read()
+        self.assertEqual(([r["state"] for r in b["trades"]], b["cover"]["2026-11-23"]["NASDAQ"], bot.finished(b, NOON + 180)), (["target"], 1, True))
+        self.go({n: {} for n in sc.WATCHED}, 100.0, 4, [order()])
+        self.assertEqual(len(self.read()["trades"]), 1)
+        self.assertEqual([bot.minutes_of(n, "20:00", "2027-01-04") for n in ("NASDAQ", "NASDAQ-FAST", "GOLD", "DAX-AM")], [240, 249, 10, 153])
+
     def test_the_bell_says_everything_once(self):
         self.go({n: {} for n in sc.WATCHED}, 100.0, 0, [order()])
         with mock.patch("builtins.print") as out:
