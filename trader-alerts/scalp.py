@@ -122,7 +122,8 @@ TEXT = {
            "stop": "if it breaks above", "stop-1": "if it breaks below", "ok": "On trial: won in both parts", "weak": "Signal only, no real money: weak before 2016",
            "no": "Do not trade: lost in the check", "none": "No signal", "out": "Discarded", "enter": "ENTER NOW", "wait": "Get ready:", "target": "reached the gain exit at", "stopped": "hit the loss exit at",
            "time": "time is up, close at", "blind": "no live price for three passes", "back": "the live price is back", "started": "watching",
-           "size": "%s € (risks %s €)", "ko": "%s € in a %sx knock-out (risks %s €)", "finished": "End of the watch: %d passes, %d entries"},
+           "size": "%s € (risks %s €)", "ko": "%s € in a %sx knock-out (risks %s €)", "finished": "End of the watch: %d passes, %d entries",
+           "before": {True: "the day before rose: it won 61% of those", False: "the day before fell: it won 48% of those, take care"}},
     "es": {"head": ["Activo", "Estrategia", "Precio ahora (tiempo real)", "Señal", "Entrada", "Salida con ganancia", "Salida con pérdida", "Monto", "Aciertos",
                     "Resultado medio", "Veredicto"],
            "ema20": "Retroceso a la EMA 20", "yesterday": "Ruptura del máximo o mínimo de ayer",
@@ -133,7 +134,8 @@ TEXT = {
            "no": "No operar: perdió en la comprobación", "none": "Sin señal", "out": "Descartado", "enter": "ENTRAR AHORA", "wait": "Preparar:", "target": "llegó a la salida con ganancia en",
            "stopped": "tocó la salida con pérdida en", "time": "se acabó el tiempo, cerrar a", "blind": "sin precio en vivo hace tres pasadas",
            "back": "volvió el precio en vivo", "started": "vigilando", "size": "%s € (arriesga %s €)", "ko": "%s € en knock-out de %sx (arriesga %s €)",
-           "finished": "Fin de la vigilancia: %d pasadas, %d entradas"},
+           "finished": "Fin de la vigilancia: %d pasadas, %d entradas",
+           "before": {True: "ayer subió: ganó el 61% de esas veces", False: "ayer bajó: ganó el 48% de esas veces, más cuidado"}},
 }
 WHY = {
     "es": {"no real-time price": "onvista no tiene precio en tiempo real ahora", "bars too old": "las velas llegan con demasiado atraso",
@@ -277,6 +279,18 @@ def strong_plan(rows, zone, now, price):
     midnight = dt.datetime.combine(at.date(), dt.time(), zone)
     return None, [{"side": 1, "level": None if minute >= check else level, "risk": reach * usual,
                    "at": (midnight + dt.timedelta(minutes=check)).astimezone(MADRID).strftime("%H:%M")}]
+
+
+def rose_before(rows, zone, start, end, now):
+    """Whether the session before today closed above its open; None when flat or unknown. For information, it filters nothing."""
+    today, last = dt.datetime.fromtimestamp(now, zone).date(), []
+    for row in rows:
+        when = dt.datetime.fromtimestamp(row[0], zone)
+        if when.date() < today and start <= when.hour * 60 + when.minute < end:
+            if last and last[0][0] != when.date():
+                last = []
+            last.append((when.date(), row[1], row[4]))
+    return None if not last or last[-1][2] == last[0][1] else last[-1][2] > last[0][1]
 
 
 def impulse_plan(rows, zone, start, end, now):
@@ -539,6 +553,7 @@ def look(name, now=None, memory=None):
         return out if plan else dict(out, why=why)
     if rule == "strong":
         why, plan = strong_plan(rows, zone, clock, mid / ratio)
+        out["rose_before"] = rose_before(rows, zone, start, end, clock)
         close = dt.datetime.combine(at.date(), dt.time(end // 60, end % 60), zone).timestamp()
         for o in plan:
             entry = o["level"] * ratio if o["level"] else quote["ask"]
@@ -631,7 +646,8 @@ def say(name, found, event, order, lang, money=(10000, 0.5)):
         return "%s: %s %s (%s%%)" % (name, t[event], n(order["exit"]), number(100 * order["side"] * (order["exit"] / order["entry"] - 1), lang, True))
     how = "" if event == "enter" else t.get(order["kind"] + ("-1" if order["side"] < 0 else ""), t.get(order["kind"], "")).format(at=order.get("at", ""))
     return "%s: %s %s %s %s | %s %s | %s %s | %s %s | %s" % (name, t[event], t[order["side"]], how, n(order["entry"]), t["head"][5], n(order["target"]),
-                                                     t["head"][6], n(order["stop"]), t["head"][7], size(name, order, lang, money), found["source"])
+                                                     t["head"][6], n(order["stop"]), t["head"][7], size(name, order, lang, money), found["source"]) + (
+        " | " + t["before"][found["rose_before"]] if found.get("rose_before") is not None else "")
 
 
 def watch(names, minutes, lang, every=60, money=(10000, 0.5)):
@@ -671,7 +687,7 @@ def table(found, lang, money=(10000, 0.5)):
         stats = ["%.0f%%" % b["win_pct"], number(b["avg_pct"], lang, True) + "%"] if b["trades"] else ["-", "-"]
         verdict = t["weak"] if b.get("weak") else t["ok"] if b.get("tradable") else t["no"]
         now = t["ago"] % (number((r["bid"] + r["ask"]) / 2, lang), r["quote_age_s"]) if "bid" in r else "-"
-        rule = t.get(r.get("rule"), "-")
+        rule = t.get(r.get("rule"), "-") + (" (%s)" % t["before"][r["rose_before"]] if r.get("rose_before") is not None else "")
         name = "%s (%s)" % (r["name"], r["asset"]) if "name" in r else r["asset"]
         for o in r.get("orders") or []:
             pct = lambda v: "%s (%s%%)" % (number(v, lang), number(100 * o["side"] * (v / o["entry"] - 1), lang, True))
