@@ -170,6 +170,22 @@ class Strong(unittest.TestCase):
         self.assertEqual(self.plan(102.0, 25), ("signal passed", []))
         self.assertEqual(self.plan(100.5, 25), ("not strong", []))
 
+    def test_says_how_the_day_before_went_and_filters_nothing(self):
+        now = dt.datetime(2026, 12, 8, 15, 35, tzinfo=sc.DE)
+        bar = lambda day, hour, o, c: [dt.datetime(2026, 12, day, hour, 0, tzinfo=sc.DE).timestamp(), o, 0, 0, c]
+        old, today = [bar(3, 9, 9, 9), bar(3, 17, 9, 5)], [bar(8, 9, 50, 1)]
+        ask = lambda rows: sc.rose_before(rows, sc.DE, 540, 1050, now.timestamp())
+        self.assertIs(ask(old + [bar(4, 8, 99, 99), bar(4, 9, 10, 9), bar(4, 17, 9, 11), bar(4, 18, 1, 1)] + today), True)
+        self.assertIs(ask(old + today), False)
+        self.assertIsNone(ask(today))
+        order = {"side": 1, "kind": "now", "entry": 101.0, "stop": 100.0, "target": 102.0}
+        found = {"asset": "DAX", "rule": "strong", "bid": 100.9, "ask": 101.0, "quote_age_s": 2, "source": "onvista", "orders": [order]}
+        for rose, text in ((True, "ayer subió"), (False, "ayer bajó")):
+            one = dict(found, rose_before=rose)
+            self.assertIn(text, sc.table([one], "es"))
+            self.assertIn(text, sc.say("DAX", one, "enter", order, "es"))
+        self.assertNotIn("ayer", sc.table([found], "es") + sc.say("DAX", found, "enter", order, "es"))
+
     def test_needs_fifty_days(self):
         day = dt.datetime(2026, 12, 1, 15, 35, tzinfo=sc.DE).timestamp()
         rows = [[day - 86400 * n - 300, 1, 1, 1, 1.0] for n in range(40, 0, -1)]

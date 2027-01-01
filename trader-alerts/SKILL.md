@@ -116,6 +116,9 @@ The size column loses the same euros at every stop (0.5% of 10,000 by default;
 knock-out of the usual leverage: recompute it when the real one differs.
 DAX buys at 15:35 German time when the day is up by more than a usual daily
 change and leaves by 17:30, tested on 2005 to 2026, about 29 days a year.
+It also says whether the day before rose or fell (9:00 to 17:30), for
+information: 2005 to 2026 it won 61% after a rise and 48% after a fall, but luck
+alone gives a gap that wide in 9 of 100 searches like ours, so it filters nothing.
 DAX-AM trades the DAX both ways: checks every half hour from 9:30 to 12:00
 German time, holds until 21:55, tested on 2007 to 2026, about 40 days a year.
 NASDAQ-FAST follows a strong 20-minute impulse on one-minute bars and leaves
