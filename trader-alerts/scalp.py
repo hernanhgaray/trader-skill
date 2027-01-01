@@ -38,6 +38,11 @@ tests its rule again on the latest 60 days.
              wider than their one-year median; stop at one usual range, target
              at three, or out at 21:55. It needs the price of 22:00 the evening
              before: with the 17:30 close the gain halves.
+  impulse    NASDAQ-FAST, on one-minute bars, trades under an hour: when the
+             price moves in 20 minutes more than 9 usual minute ranges, go the
+             same way; stop at 10 usual minute ranges, target at 20, or out
+             after 55 minutes. The weakest rule here: almost nothing from 2005
+             to 2015, and nothing on the DAX or the S&P 500. Signals only.
 
 A market whose rule loses in either part is marked "do not trade". The rules
 are the best of many tries, so a pass means "on trial". Read only.
@@ -61,6 +66,7 @@ LS = ("Lang & Schwarz Indikation", "LS Exchange Indikation")
 # cost of a round trip, rule, (stop in ATR, target in stops, most bars held)
 MARKETS = {
     "NASDAQ": ("index", "NASDAQ-100", ("UBS Indikation",), "QQQ", 1, NY, 570, 960, 2.0e-4, "noise", None),
+    "NASDAQ-FAST": ("index", "NASDAQ-100", ("UBS Indikation",), "QQQ", 1, NY, 570, 960, 2.0e-4, "impulse", None),
     "SP500": ("index", "S-P-500-Index-4359526", ("UBS Indikation",), "SPY", 1, NY, 570, 960, 2.0e-4, "range30", (1.5, 2, 24)),
     "DAX": ("index", "DAX-Index-20735", ("UBS Indikation", LS[0]), "^GDAXI", 3, DE, 540, 1050, 1.0e-4, "strong", None),
     "DAX-AM": ("index", "DAX-Index-20735", ("UBS Indikation", LS[0]), "^GDAXI", 3, DE, 540, 1050, 1.0e-4, "morning", None),
@@ -77,8 +83,13 @@ GAP = (1.0, 1.5, 1.5, 20, 15)
 STRONG = (935, 1.0, 1.0, 20, 50, 5)
 # band in average moves, days of the averages, days of the median range, stop and target in usual ranges, last check, minutes a signal lives
 MORNING = (1.5, 14, 250, 1.0, 3.0, 180, 3)
+# minutes of the move, least move in usual minute ranges, minutes of that average, stop and target in usual minute ranges,
+# most minutes held, last minute to enter, minutes a signal lives
+IMPULSE = (20, 9, 20, 10, 20, 55, 330, 3)
 BACK = {
     "NASDAQ": {"trades": 615, "win_pct": 56.4, "avg_pct": 0.121, "parts_avg_pct": [0.140, 0.107], "tradable": True},
+    # 2005 to 2015, another feed that had no part in the choice, and 2016 to 2026
+    "NASDAQ-FAST": {"trades": 3598, "win_pct": 47.6, "avg_pct": 0.016, "parts_avg_pct": [0.005, 0.034], "tradable": True, "weak": True},
     # chosen on 2006 to 2014, checked on 2015 to 2026
     "GOLD": {"trades": 409, "win_pct": 52.3, "avg_pct": 0.105, "parts_avg_pct": [0.142, 0.083], "tradable": True},
     "SILVER": {"trades": 242, "win_pct": 52.5, "avg_pct": 0.214, "parts_avg_pct": [0.181, 0.235], "tradable": True},
@@ -89,7 +100,7 @@ BACK = {
     # WTI, for want of long Brent bars: 2005 to 2014 and 2015 to 2020
     "BRENT": {"trades": 2950, "win_pct": 49.0, "avg_pct": -0.010, "parts_avg_pct": [-0.002, -0.027], "tradable": False},
 }
-WATCHED = ("NASDAQ", "GOLD", "SILVER", "DAX", "DAX-AM")  # the ones whose rule won in both parts
+WATCHED = ("NASDAQ", "NASDAQ-FAST", "GOLD", "SILVER", "DAX", "DAX-AM")  # the ones whose rule won in both parts
 MADRID = ZoneInfo("Europe/Madrid")
 EURO = (".DE", ".PA", ".AS", ".MI", ".MC", ".BR")
 STOCK_RULE, STOCK_COST = ("range30", (3, 1, 24)), 8e-4
@@ -99,9 +110,9 @@ STOCK_BACK = {"trades": 1961, "win_pct": 47.7, "avg_pct": -0.023, "parts_avg_pct
 TEXT = {
     "en": {"head": ["Asset", "Rule", "Now (real time)", "Signal", "Entry", "Sell with a gain", "Sell with a loss", "Wins", "Average", "Verdict"],
            "ema20": "Pullback to the EMA 20", "yesterday": "Break of yesterday's high or low", "bollinger": "Bollinger band with the trend",
-           "range30": "Break of the first 30 minutes", "noise": "Noise area", "gap": "Short after a big gap down", "strong": "Buy a strong day", "morning": "Morning noise area", "check": "if at {at} it is above", "check-1": "if at {at} it is below",
+           "range30": "Break of the first 30 minutes", "noise": "Noise area", "gap": "Short after a big gap down", "strong": "Buy a strong day", "morning": "Morning noise area", "impulse": "Strong impulse, under an hour", "check": "if at {at} it is above", "check-1": "if at {at} it is below",
            "ago": "%s (%d s ago)", 1: "Buy (long)", -1: "Sell (short)", "now": "now", "limit": "if it falls to", "limit-1": "if it rises to",
-           "stop": "if it breaks above", "stop-1": "if it breaks below", "ok": "On trial: won in both parts",
+           "stop": "if it breaks above", "stop-1": "if it breaks below", "ok": "On trial: won in both parts", "weak": "Signal only, no real money: weak before 2016",
            "no": "Do not trade: lost in the check", "none": "No signal", "out": "Discarded", "enter": "ENTER NOW", "wait": "Get ready:", "target": "reached the gain exit at", "stopped": "hit the loss exit at",
            "time": "time is up, close at", "blind": "no live price for three passes", "back": "the live price is back", "started": "watching",
            "finished": "End of the watch: %d passes, %d entries"},
@@ -109,9 +120,9 @@ TEXT = {
                     "Resultado medio", "Veredicto"],
            "ema20": "Retroceso a la EMA 20", "yesterday": "Ruptura del máximo o mínimo de ayer",
            "bollinger": "Banda de Bollinger a favor de la tendencia", "range30": "Ruptura de los primeros 30 minutos",
-           "noise": "Zona de ruido", "gap": "Vender tras un hueco grande a la baja", "strong": "Comprar en día muy fuerte", "morning": "Zona de ruido de la mañana", "check": "si a las {at} está por encima de", "check-1": "si a las {at} está por debajo de",
+           "noise": "Zona de ruido", "gap": "Vender tras un hueco grande a la baja", "strong": "Comprar en día muy fuerte", "morning": "Zona de ruido de la mañana", "impulse": "Impulso fuerte, menos de una hora", "check": "si a las {at} está por encima de", "check-1": "si a las {at} está por debajo de",
            "ago": "%s (hace %d s)", 1: "Comprar (long)", -1: "Vender (short)", "now": "ahora a", "limit": "si baja a", "limit-1": "si sube a",
-           "stop": "si supera", "stop-1": "si pierde", "ok": "En prueba: ganó en las dos partes",
+           "stop": "si supera", "stop-1": "si pierde", "ok": "En prueba: ganó en las dos partes", "weak": "Solo aviso, sin dinero real: floja antes de 2016",
            "no": "No operar: perdió en la comprobación", "none": "Sin señal", "out": "Descartado", "enter": "ENTRAR AHORA", "wait": "Preparar:", "target": "llegó a la salida con ganancia en",
            "stopped": "tocó la salida con pérdida en", "time": "se acabó el tiempo, cerrar a", "blind": "sin precio en vivo hace tres pasadas",
            "back": "volvió el precio en vivo", "started": "vigilando", "finished": "Fin de la vigilancia: %d pasadas, %d entradas"},
@@ -260,6 +271,37 @@ def strong_plan(rows, zone, now, price):
                    "at": (midnight + dt.timedelta(minutes=check)).astimezone(MADRID).strftime("%H:%M")}]
 
 
+def impulse_plan(rows, zone, start, end, now):
+    """The impulse rule on one-minute bars: a reason, or the order with its distances in bar prices."""
+    span, least, days, stop, target, hold, last, alive = IMPULSE
+    at, s = dt.datetime.fromtimestamp(now, zone), []
+    for t, o, h, l, c in rows:
+        when = dt.datetime.fromtimestamp(t, zone)
+        minute = when.hour * 60 + when.minute - start
+        if 0 <= minute < end - start and t + 60 <= now:
+            wide = h - l if minute == 0 or not s else max(h, s[-1][2]) - min(l, s[-1][2])
+            s.append((when.date(), minute, c, wide, t))
+    if at.hour * 60 + at.minute - start > last:
+        return "outside its hours", []
+    if len(s) < 2 * span + days or now - s[-1][4] - 60 > 60 * alive:
+        return "bars too old", []
+
+    def usual(i):
+        return sum(x[3] for x in s[i - days + 1:i + 1]) / days
+
+    def side(i):
+        move, need = s[i][2] - s[i - span][2], least * usual(i - span)
+        return 1 if move > need else -1 if move < -need else 0
+
+    for i in range(len(s) - 1, len(s) - 1 - alive, -1):
+        if now - s[i][4] - 60 > 60 * alive or s[i][0] != at.date() or s[i][1] < span:
+            break
+        way = side(i)
+        if way and way != side(i - 1):  # only the minute it starts; an impulse from the night before is not new
+            return None, [{"side": way, "risk": stop * usual(i), "reach": target * usual(i), "hold_min": hold, "signal": s[i][4]}]
+    return "no setup", []
+
+
 def evening_price(page, day):
     """Price of 22:00 German time on the evening of that day or later, from any market that stops then."""
     for q in (page.get("quoteList") or {}).get("list") or []:
@@ -401,13 +443,13 @@ def scale(rows, quote):
     return quote["before"] / past[-1][4] if past and at - past[-1][0] < 3600 else None
 
 
-def recent_bars(symbol, extended, memory):
-    """Sixty days of bars; while watching, only today is read again."""
+def recent_bars(symbol, extended, memory, span="60d", size="5m"):
+    """Sixty days of bars, or five days of one minute; while watching, only today is read again."""
     old = memory.get("bars")
     if not old:
-        memory["bars"] = sig.bars(sig.fetch(symbol, "60d", "5m", extended))
+        memory["bars"] = sig.bars(sig.fetch(symbol, span, size, extended))
         return memory["bars"]
-    new = sig.bars(sig.fetch(symbol, "1d", "5m", extended))
+    new = sig.bars(sig.fetch(symbol, "1d", size, extended))
     if new:
         memory["bars"] = [r for r in old if r[0] < new[0][0]] + new
     return memory["bars"]
@@ -424,7 +466,7 @@ def look(name, now=None, memory=None):
             return dict(out, why="unknown hours")
         zone, start, end = (DE, 540, 1050) if name.endswith(EURO) else (NY, 570, 960)
     out["rule"] = rule
-    rows = recent_bars(symbol, known and symbol[0] != "^", memory)
+    rows = recent_bars(symbol, known and symbol[0] != "^", memory, *(("5d", "1m") if rule == "impulse" else ()))
     if len(rows) < 300:
         return dict(out, why="no bars")
     x = features(rows, zone, start, end)
@@ -467,6 +509,14 @@ def look(name, now=None, memory=None):
                 out.setdefault("orders", []).append({"side": side, "kind": "check" if o["level"] else "now", "at": o["at"], "entry": entry,
                                                      "stop": stop, "target": entry + side * o["reach"] * ratio, "hold": "until the close"})
         return out if out.get("orders") else dict(out, why=why or "no setup")
+    if rule == "impulse":
+        why, plan = impulse_plan(rows, zone, start, end, clock)
+        for o in plan:
+            side = o["side"]
+            entry = quote["ask"] if side > 0 else quote["bid"]
+            out["orders"] = [{"side": side, "kind": "now", "entry": entry, "stop": entry - side * o["risk"] * ratio,
+                              "target": entry + side * o["reach"] * ratio, "hold_min": o["hold_min"], "signal": o["signal"]}]
+        return out if plan else dict(out, why=why)
     if rule == "morning":
         if "daily" not in memory:
             memory["daily"] = sig.bars(sig.fetch(symbol, "2y", "1d"))
@@ -526,7 +576,7 @@ def step(state, found, clock):
         why = ("target" if (price - trade["target"]) * trade["side"] >= 0 else "stopped" if (price - trade["stop"]) * trade["side"] <= 0
                else "time" if clock >= trade["until"] else None)
         if why:
-            state["trade"], state["waiting"] = None, []
+            state["trade"], state["waiting"], state["last"] = None, [], clock
             events.append((why, dict(trade, exit=price)))
         return events
     day = dt.datetime.fromtimestamp(clock, NY).date()
@@ -535,14 +585,17 @@ def step(state, found, clock):
         return events
     # an order given in an earlier pass may have been crossed since, which removes it from the new list
     for order in [o for o in state.get("waiting") or [] if o["dies"] > clock] + fresh:
+        if order.get("signal") and order["signal"] <= state.get("last", 0):  # traded already, or it came during a trade
+            continue
         if reached(order, bid, ask):
             entry = ask if order["side"] > 0 else bid
             moved = entry - order["entry"]
             close = dt.datetime.combine(day, dt.time(15, 55), NY).timestamp()
             trade = dict(order, entry=entry, target=order["target"] + moved, stop=order["stop"] + (0 if noise else moved),
                          until=order.get("until") or close if daily else clock + 60 * order["hold_min"])
-            state.update(trade=trade, waiting=[], done=day)
+            state.update(trade=trade, waiting=[], done=day, last=clock)
             return events + [("enter", trade)]
+    fresh = [] if found["rule"] == "impulse" else fresh  # it never waits: taken above or gone
     new = [(o["side"], o.get("at"), o["kind"]) for o in fresh]
     if fresh and new != state.get("told"):
         events += [("wait", o) for o in fresh]
@@ -598,7 +651,7 @@ def table(found, lang):
     for r in found:
         b = r.get("backtest") or {"trades": 0}
         stats = ["%.0f%%" % b["win_pct"], number(b["avg_pct"], lang, True) + "%"] if b["trades"] else ["-", "-"]
-        verdict = t["ok"] if b.get("tradable") else t["no"]
+        verdict = t["weak"] if b.get("weak") else t["ok"] if b.get("tradable") else t["no"]
         now = t["ago"] % (number((r["bid"] + r["ask"]) / 2, lang), r["quote_age_s"]) if "bid" in r else "-"
         rule = t.get(r.get("rule"), "-")
         name = "%s (%s)" % (r["name"], r["asset"]) if "name" in r else r["asset"]

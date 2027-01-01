@@ -227,6 +227,43 @@ class Morning(unittest.TestCase):
         self.assertEqual(self.plan(100.0, 200, [100.0] * 38), ("no setup", []))
 
 
+class Impulse(unittest.TestCase):
+    """Two flat days of one-minute bars with a range of 1, then today's closes."""
+    DAY = dt.datetime(2026, 11, 24, 9, 30, tzinfo=NY).timestamp()
+
+    def plan(self, closes, late=5, more=0):
+        rows = [[self.DAY - 86400 + 60 * k, 100, 100.5, 99.5, 100.0] for k in range(390)]
+        rows += [[self.DAY + 60 * k, c, c + 0.5, c - 0.5, c] for k, c in enumerate(closes)]
+        return sc.impulse_plan(rows, NY, 570, 960, self.DAY + 60 * (len(closes) + more) + late)
+
+    def test_goes_with_the_impulse_when_it_starts(self):
+        for side in (1, -1):
+            why, (o,) = self.plan([100.0] * 30 + [100.0 + side * 9.5])
+            self.assertEqual((why, o["side"], o["hold_min"]), (None, side, 55))
+            usual = (19 + 10.0) / 20  # the last bar spans from the close before it to its own far end
+            self.assertAlmostEqual(o["risk"], 10 * usual)
+            self.assertAlmostEqual(o["reach"], 20 * usual)
+
+    def test_stays_out(self):
+        self.assertEqual(self.plan([100.0] * 30 + [108.9]), ("no setup", []))
+        self.assertEqual(self.plan([100.0] * 30 + [109.5] * 4), ("no setup", []))  # started four minutes ago
+        self.assertEqual(self.plan([100.0] * 10 + [109.5]), ("no setup", []))  # twenty minutes of the same day
+        self.assertEqual(self.plan([100.0] * 30 + [109.5], more=4), ("bars too old", []))
+        self.assertEqual(self.plan([100.0] * 340 + [109.5]), ("outside its hours", []))
+
+    def test_watch_takes_each_signal_once(self):
+        now, s = self.DAY + 3600, {}
+        order = {"side": 1, "kind": "now", "entry": 101.0, "target": 120.0, "stop": 90.0, "hold_min": 55, "signal": now - 60}
+
+        def step(price, at, *orders):
+            return [e for e, _ in sc.step(s, {"rule": "impulse", "bid": price - 1, "ask": price + 1, "source": "onvista", "orders": list(orders)}, at)]
+        self.assertEqual(step(100, now, order), ["enter"])
+        self.assertEqual(step(80, now + 60), ["stopped"])
+        self.assertEqual(step(80, now + 90, order), [])
+        self.assertEqual(step(80, now + 600, dict(order, signal=now + 540, stop=60.0)), ["enter"])
+        self.assertEqual(step(80, now + 600 + 3300), ["time"])
+
+
 class Watch(unittest.TestCase):
     T = dt.datetime(2026, 11, 23, 11, 0, tzinfo=NY).timestamp()
 
