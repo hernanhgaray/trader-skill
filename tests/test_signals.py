@@ -51,7 +51,7 @@ class Swing(unittest.TestCase):
         closes = [100 + 0.5 * k for k in range(270)] + [231, 228, 225]
         x = self.asset(closes, True)
         i = len(closes) - 1
-        self.assertAlmostEqual(sig.strong_setup(x, i)[1], 235.5)  # the high of the last 60 days
+        self.assertAlmostEqual(sig.strong_setup(x, i)[1], 235.5 + 3 * x["ind"]["atr"][i])  # over the high of the last 60 days
         self.assertIsNone(sig.strong_setup(dict(x, strength={i: 0.5}), i))
         self.assertIsNone(sig.strong_setup(dict(x, market={i: False}), i))
         self.assertIsNone(sig.strong_setup(dict(x, top=[1000.0] * len(closes)), i))
@@ -212,6 +212,10 @@ class Report(unittest.TestCase):
         self.assertIn("| 81,0 \u20ac | 81,0 / 80,0 \u20ac (10:40) |", md)
         self.assertIn("Fuera de precio", md)
         self.assertEqual(page.count("<svg"), 2)
+        md = rep.markdown(dict(r, vix={"price": 17.69, "before": 16.8}), "es").split("\n")
+        self.assertIn("| VIX |", md[0])
+        self.assertIn("| 17,7 |", md[2])
+        self.assertEqual({line.count("|") for line in md}, {md[1].count("|")})
         self.assertEqual(rep.markdown({"swing": [], "intraday": []}, "en"), "No setups now.")
 
 

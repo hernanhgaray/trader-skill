@@ -75,7 +75,11 @@ Read only. It scans Yahoo symbols for two swing rules and one intraday rule (a
 break of the first 30 minutes). The market picks the swing rule: `low` buys a
 bounce near the 60-day low while the index is under its 200-day average,
 `strong` buys a short dip in the strongest 20% of the list while it is above.
-Both sell near the 60-day high or 2.5 ATR under the low, after 60 days at most.
+`low` sells near the 60-day high and `strong` 3 ATR over it, about 2 to 1
+against its stop, so it wins under half the time. Both stop 2.5 ATR under the
+low and leave after 60 days at most. The table also shows the VIX, for
+information: from 2018 to 2026 `low` made most of its gain with the VIX at 25 or
+more and little under it. No rule filters by it.
 `strong` ranks the list, so it needs over 50 symbols. Each run backtests the
 rules on that same list, after costs. `--top` keeps only setups that can still be entered, `--live`
 adds setups from today's unfinished bar, `--json` adds prices in euros.
@@ -107,6 +111,9 @@ uses the noise area rule, tested on 2016 to 2026: it checks every half hour from
 10:00 New York, so run it a few minutes before to get both levels and just after
 to confirm. GOLD and SILVER sell short after a big gap down, tested on 2006 to
 2026: only from 9:35 to 9:45 New York, about 20 and 12 days a year.
+The size column loses the same euros at every stop (0.5% of 10,000 by default;
+`--capital` and `--risk` change it) and turns them into the amount to pay for a
+knock-out of the usual leverage: recompute it when the real one differs.
 DAX buys at 15:35 German time when the day is up by more than a usual daily
 change and leaves by 17:30, tested on 2005 to 2026, about 29 days a year.
 DAX-AM trades the DAX both ways: checks every half hour from 9:30 to 12:00
