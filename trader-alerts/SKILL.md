@@ -139,6 +139,31 @@ It says when to get ready, when to enter and when to leave, and stays quiet
 otherwise. When onvista goes quiet it moves its last price with the ETF, and
 the line ends in "ETF": confirm that price elsewhere before acting on it.
 
+### Paper bot: every signal written down
+
+`bot.py` follows all the strategies live without money: it says each entry and
+exit, writes them in `trader/state/bot.json` and compares the real result with
+the backtest. Use it when the user asks for a bot, a track record or how the
+strategies are doing.
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/bot.py" watch --minutes 115 --lang es    # in the background; the six scalping rules
+python3 "${CLAUDE_SKILL_DIR}/bot.py" bell --minutes 115 --lang es     # in the background too; ends when there is something to say
+python3 "${CLAUDE_SKILL_DIR}/bot.py" swing signals.json --lang es     # after each signals.py --json --gettex run
+python3 "${CLAUDE_SKILL_DIR}/bot.py" report --lang es --html day.html
+```
+
+- Start `watch` and `bell` together. Each time `bell` ends, relay its lines at
+  once and start it again. When `watch` ends, start it again: it follows its
+  open trades on bars for the minutes it missed.
+- The euros come from the real bid and ask of a knock-out (`KNOCKOUT` in the
+  file) at entry and exit. Replace one that was knocked out or has moved far
+  from its leverage.
+- Report the sample size next to every result. Under about 100 closed trades a
+  strategy has shown nothing, good or bad.
+- It never places an order, and no result of it is a reason to skip the steps
+  of trader-risk and trader-broker.
+
 ### Check the day first
 
 Before a watch, and before naming a stock to buy, say in one line how the day
